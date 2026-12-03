@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-普迪斯盾 PDSD UPS 串口直连监控 v0.0.1
+普迪斯盾 PDSD UPS 串口直连监控 v0.0.2
 
 协议：UPSLINK 变种，仅支持 Q1 查询
 响应： (输入V 输出V 输入V2 负载% 频率Hz 充电电流A 温度℃ 状态位
@@ -1022,7 +1022,7 @@ def web_server():
 def main():
     global running
     print("=" * 60)
-    print("  PDSD UPS Monitor v0.0.1")
+    print("  PDSD UPS Monitor v0.0.2")
     print("  Web :%d   upsd :%d   数据目录: %s" % (WEB_PORT, UPSD_PORT, VAR_DIR))
     for dc in CFG.get("devices", []):
         devices[dc["name"]] = {"cfg": dc, "data": {}, "history": collections.deque(maxlen=HISTORY_MAX),
@@ -1031,7 +1031,7 @@ def main():
     print("  MQTT 支持: %s" % ("是" if HAS_MQTT else "否（未安装 paho-mqtt）"))
     print("=" * 60)
 
-    log_event("start", "UPS 监控服务启动 v0.0.1")
+    log_event("start", "UPS 监控服务启动 v0.0.2")
 
     for dc in CFG.get("devices", []):
         threading.Thread(target=device_loop, args=(dc,), daemon=True).start()
