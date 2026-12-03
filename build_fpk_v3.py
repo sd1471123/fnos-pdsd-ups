@@ -9,9 +9,21 @@ app.tgz 根层结构（fnOS 约定）：
 """
 import os, tarfile, gzip, io
 
-ROOT = r"C:\Users\iblis\Documents\Trae-CN\temp_20261203_02"
+ROOT = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(ROOT, "native-template", "upsmon-native")
-OUT = os.path.join(ROOT, "upsmon-nut-native-0.0.1.fpk")
+
+
+def read_version():
+    """从 manifest 读取版本号"""
+    with open(os.path.join(SRC, "manifest"), "r", encoding="utf-8") as f:
+        for line in f:
+            if line.strip().startswith("version"):
+                return line.split("=", 1)[1].strip()
+    return "0.0.0"
+
+
+VERSION = read_version()
+OUT = os.path.join(ROOT, f"upsmon-nut-native-{VERSION}.fpk")
 APPTGZ_NAME = "app.tgz"
 
 # app.tgz 内需要包含的目录（都放在根层）
