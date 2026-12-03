@@ -37,7 +37,7 @@
 
 1. 用 USB 数据线 / 串口线把 UPS 接到 NAS（确认 `/dev/ttyUSB0` 存在）
 2. 打开 fnOS → 应用中心 → 手动安装
-3. 选择 `upsmon-nut-native-<版本号>.fpk`
+3. 选择 `upsmon-nut-native-0.0.1.fpk`
 4. 安装完成后打开应用，默认访问 `http://<NAS_IP>:3494`
 
 首次安装会自动执行 `pip3 install pyserial paho-mqtt`，需要 NAS 能访问网络。
