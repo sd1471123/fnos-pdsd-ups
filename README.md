@@ -6,6 +6,14 @@
 **不依赖 NUT 驱动、不依赖 Docker**，同时对外提供标准 NUT 协议（端口 3493），
 供局域网其他设备用 `upsc` 读取。
 
+> **English:** A native FPK app for fnOS (Feiniu NAS) that monitors PDSD UPS units.
+> Many low-cost UPS models connect through a USB-to-serial adapter (CH340 + RS232) and speak
+> a private UPSLINK dialect, so fnOS's built-in UPS support (USB HID + NUT drivers) cannot see them.
+> This app talks to the serial port directly, needs neither NUT nor Docker, and still exposes a
+> standard NUT server on port 3493 plus a web dashboard with alerts, shutdown policies,
+> Prometheus metrics and MQTT publishing. UI and docs are in Chinese.
+
+
 ## 为什么需要这个项目
 
 飞牛自带的 UPS 功能只识别 USB HID 设备，并且依赖 NUT 驱动：
