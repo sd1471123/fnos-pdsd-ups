@@ -1,0 +1,77 @@
+#!/bin/bash
+# UPS监控 控制脚本（带崩溃自动重启守护）
+
+PKG_NAME="upsmon-nut"
+VAR_DIR="${TRIM_PKGVAR:-/usr/local/apps/@appdata/${PKG_NAME}}"
+APP_DEST="${TRIM_APPDEST:-/usr/local/apps/@appcenter/${PKG_NAME}}"
+
+PID_FILE="${VAR_DIR}/ups.pid"
+LOG_FILE="${VAR_DIR}/main.log"
+MARK_FILE="${VAR_DIR}/.watchdog"
+RUNNER="${VAR_DIR}/run_ups.sh"
+SCRIPT="${APP_DEST}/app/www/ups_web.py"
+PYTHON="${PYTHON:-python3}"
+
+mkdir -p "${VAR_DIR}"
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}"; }
+
+running() {
+    [ -f "${PID_FILE}" ] && kill -0 "$(cat "${PID_FILE}" 2>/dev/null)" 2>/dev/null
+}
+
+start_process() {
+    if running; then
+        log "已在运行 (PID=$(cat ${PID_FILE}))"
+        return 0
+    fi
+    log "启动 UPS 守护进程（含自动重启）"
+
+    # 独立启动器：命令行不含 ups_web.py，避免被 pkill -f 误伤
+    cat > "${RUNNER}" << RUNEOF
+#!/bin/bash
+exec ${PYTHON} "${SCRIPT}"
+RUNEOF
+    chmod 755 "${RUNNER}"
+
+    touch "${MARK_FILE}"
+    nohup bash -c "
+        while [ -f '${MARK_FILE}' ]; do
+            bash '${RUNNER}'
+            echo \"\$(date '+%Y-%m-%d %H:%M:%S') - 监控进程退出(code=\$?)，3 秒后自动重启\" >> '${LOG_FILE}'
+            sleep 3
+        done
+    " >> "${LOG_FILE}" 2>&1 &
+    echo $! > "${PID_FILE}"
+    sleep 3
+    if running; then
+        log "✅ 启动成功 守护PID=$(cat ${PID_FILE})"
+        return 0
+    fi
+    log "❌ 启动失败，请查看 ${LOG_FILE}"
+    rm -f "${PID_FILE}"
+    return 1
+}
+
+stop_process() {
+    log "停止 UPS 守护进程"
+    rm -f "${MARK_FILE}"
+    if [ -f "${PID_FILE}" ]; then
+        pid=$(cat "${PID_FILE}" | tr -d '[:space:]')
+        kill -TERM "${pid}" 2>/dev/null
+        sleep 2
+        kill -KILL "${pid}" 2>/dev/null
+    fi
+    pkill -f "${RUNNER}" 2>/dev/null
+    pkill -f "${SCRIPT}" 2>/dev/null
+    rm -f "${PID_FILE}"
+    sleep 1
+    return 0
+}
+
+case "$1" in
+start)  start_process ;;
+stop)   stop_process ;;
+status) if running || pgrep -f "${SCRIPT}" >/dev/null 2>&1; then exit 0; else exit 3; fi ;;
+*) exit 1 ;;
+esac
+exit 0

@@ -1,0 +1,5 @@
+#!/bin/bash
+set -e
+VAR_DIR="${TRIM_PKGVAR:-/var/packages/upsmon-nut/var}"
+mkdir -p "${VAR_DIR}"
+exit 0

@@ -1,0 +1,10 @@
+#!/bin/bash
+set -e
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') - $1"; }
+log "UPS监控(NUT原生) 卸载开始"
+stop_script="${TRIM_APPDEST:-/var/packages/upsmon-nut/target}/cmd/main"
+if [ -x "${stop_script}" ]; then
+    "${stop_script}" stop 2>/dev/null || true
+fi
+log "卸载完成（保留 NUT 包以便未来使用）"
+exit 0

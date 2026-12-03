@@ -1,0 +1,12 @@
+{
+  "data-share": {
+    "shares": [
+      {
+        "name": "upsmon-nut"
+      },
+      {
+        "name": "upsmon-nut/data"
+      }
+    ]
+  }
+}

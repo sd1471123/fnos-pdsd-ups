@@ -1,0 +1,31 @@
+[
+    {
+        "stepTitle": "安装前确认",
+        "items": [
+            {
+                "type": "tips",
+                "helpText": "<strong>UPS监控(NUT原生)</strong> - 不依赖 Docker，直接在 fnOS 上安装运行。使用 apt 安装 Network UPS Tools (NUT) + Python3。"
+            },
+            {
+                "type": "tips",
+                "helpText": "<strong>⚠️ 重要：本应用将使用 roo 权限</strong>，因为 NUT 需要访问 USB 设备并配置系统服务。"
+            },
+            {
+                "type": "tips",
+                "helpText": "<strong>硬件要求：</strong>UPS 必须通过 USB 数据线连接到 fnOS NAS 的 USB 口。安装前请确保已连接好。"
+            },
+            {
+                "type": "tips",
+                "helpText": "<strong>驱动说明：</strong>默认使用 <code>blazer_usb</code> 驱动（Megatec/Blazer 协议），这是普迪斯盾 PDSD 等国产 UPS 最常用的协议。如果您的 UPS 不识别，安装后可尝试修改 <code>/etc/nut/ups.conf</code> 中的 driver 为 <code>nutdrv_qx</code> 或 <code>usbhid-ups</code>。"
+            },
+            {
+                "type": "tips",
+                "helpText": "<strong>⚠️ 风险提示：</strong>应用安装时会执行 <code>apt-get install nut python3</code> 安装系统包，请确保 fnOS 的 apt 源可用。"
+            },
+            {
+                "type": "tips",
+                "helpText": "<strong>免责声明：</strong>本应用由热心用户打包，基于开源项目 NUT 构建，如遇使用问题请不要向飞牛官方反馈。"
+            }
+        ]
+    }
+]

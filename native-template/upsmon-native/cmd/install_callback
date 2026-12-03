@@ -1,0 +1,82 @@
+#!/bin/bash
+set -e
+
+PKG_NAME="upsmon-nut"
+VAR_DIR="${TRIM_PKGVAR:-/var/packages/${PKG_NAME}/var}"
+APP_DEST="${TRIM_APPDEST:-/var/packages/${PKG_NAME}/target}"
+
+mkdir -p "${VAR_DIR}"
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "${VAR_DIR}/install.log"; }
+
+log "===== UPS监控(PDSD直连) 安装开始 ====="
+
+# ====================
+# 1. 只需要 python3 + pyserial（不需要 NUT 驱动！）
+# ====================
+log "安装 python3 + pip..."
+apt-get update >> "${VAR_DIR}/install.log" 2>&1 || true
+apt-get install -y python3 python3-pip >> "${VAR_DIR}/install.log" 2>&1
+
+log "安装 pyserial..."
+pip3 install --break-system-packages pyserial >> "${VAR_DIR}/install.log" 2>&1
+
+log "安装 paho-mqtt（可选，失败不影响使用）..."
+pip3 install --break-system-packages paho-mqtt >> "${VAR_DIR}/install.log" 2>&1 || true
+
+# ====================
+# 2. 自动探测串口设备
+# ====================
+log "探测串口设备..."
+SERIAL_DEVICE=""
+for dev in /dev/ttyUSB0 /dev/ttyUSB1 /dev/ttyACM0 /dev/ttyS0 /dev/ttyS1; do
+    if [ -e "${dev}" ]; then
+        # 检查是不是 CH340 或者其他串口设备
+        if echo "${dev}" | grep -q "USB"; then
+            SERIAL_DEVICE="${dev}"
+            break
+        fi
+    fi
+done
+
+if [ -z "${SERIAL_DEVICE}" ]; then
+    SERIAL_DEVICE="/dev/ttyUSB0"
+    log "⚠️ 未检测到 USB 转串口设备，使用默认 ${SERIAL_DEVICE}"
+else
+    log "✅ 检测到串口: ${SERIAL_DEVICE}"
+fi
+
+# 权限修复
+chmod 666 "${SERIAL_DEVICE}" 2>/dev/null || true
+if command -v usermod >/dev/null 2>&1; then
+    usermod -aG dialout root 2>/dev/null || true
+fi
+
+# ====================
+# 3. 写入配置文件（让 Python 脚本读取）
+# ====================
+cat > "${VAR_DIR}/ups_config.json" << EOF
+{
+    "serial_port": "${SERIAL_DEVICE}",
+    "baudrate": 2400,
+    "upsd_port": 3493,
+    "web_port": 3494,
+    "poll_interval": 2
+}
+EOF
+log "配置已写入 ${VAR_DIR}/ups_config.json"
+
+# ====================
+# 4. 杀掉可能存在的旧进程
+# ====================
+pkill -f ups_web.py 2>/dev/null || true
+sleep 1
+
+log "===== 安装完成 ====="
+log "  串口: ${SERIAL_DEVICE}"
+log "  upsd: :3493 (兼容 upsc 命令)"
+log "  Web:  :3494"
+log ""
+log "如果读不到数据，请在 SSH 手动测试串口:"
+log "  python3 -c \"import serial; s=serial.Serial('${SERIAL_DEVICE}',2400,timeout=1); s.write(b'Q1\r'); print(s.readline())\""
+
+exit 0
