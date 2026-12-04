@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UPS 监控 · 普迪斯盾 PDSD</title>
+<style>
+:root{
+  --bg:#0a0e13; --panel:#121a23; --panel2:#16202b; --line:#1e2a37; --line2:#283848;
+  --txt:#e6edf5; --txt2:#a3b4c6; --txt3:#6f8296;
+  --amber:#f5a524; --teal:#2dd4a7; --red:#ff5d5d; --blue:#5aa9ff; --ok:#2dd4a7; --warn:#f5a524; --bad:#ff5d5d;
+  --r:14px;
+  --mono:"JetBrains Mono","Cascadia Mono","SF Mono",Consolas,"DejaVu Sans Mono",monospace;
+  --disp:"Bahnschrift","DIN Alternate","Segoe UI Variable Display","PingFang SC","Microsoft YaHei",sans-serif;
+  --body:"Segoe UI Variable Text","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{min-height:100%}
+body{font-family:var(--body);color:var(--txt);-webkit-font-smoothing:antialiased;
+  background:
+    radial-gradient(1100px 560px at 10% -12%,rgba(245,165,36,.11),transparent 60%),
+    radial-gradient(900px 520px at 100% -5%,rgba(45,212,167,.08),transparent 55%),
+    linear-gradient(180deg,#0b1016,#090d12);
+  background-attachment:fixed}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.55;
+  background-image:linear-gradient(rgba(255,255,255,.02) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.02) 1px,transparent 1px);
+  background-size:48px 48px;-webkit-mask-image:radial-gradient(circle at 50% 0%,#000 30%,transparent 78%);mask-image:radial-gradient(circle at 50% 0%,#000 30%,transparent 78%)}
+.wrap{max-width:1240px;margin:0 auto;padding:22px 22px 56px;position:relative}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:#243241;border-radius:8px}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ---------- 顶栏 ---------- */
+.top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+.brand{display:flex;align-items:center;gap:13px}
+.logo{width:34px;height:34px;color:var(--amber);filter:drop-shadow(0 0 14px rgba(245,165,36,.45))}
+.brand h1{font-family:var(--disp);font-size:21px;font-weight:600;letter-spacing:.05em}
+.brand p{font-size:12px;color:var(--txt3);margin-top:2px;letter-spacing:.03em}
+.top-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.field.inline{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--txt3);letter-spacing:.06em}
+select,input[type=text],input[type=password],input[type=number]{
+  background:#0c1219;border:1px solid var(--line2);color:var(--txt);border-radius:9px;
+  padding:7px 10px;font-size:13px;outline:none;transition:border-color .15s,box-shadow .15s}
+select:focus,input:focus{border-color:var(--amber);box-shadow:0 0 0 3px rgba(245,165,36,.16)}
+.pill{display:flex;align-items:center;gap:8px;padding:7px 13px;border-radius:999px;background:var(--panel);
+  border:1px solid var(--line);font-size:12px;color:var(--txt2)}
+.pill .dot{width:8px;height:8px;border-radius:50%;background:var(--txt3)}
+.pill.ok .dot{background:var(--ok);animation:pulse 2s infinite}
+.pill.warn .dot{background:var(--warn);animation:pulse 2s infinite}
+.pill.bad .dot{background:var(--bad);animation:pulse 1.1s infinite}
+.stamp{font-family:var(--mono);font-size:12px;color:var(--txt3)}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,255,255,.35)}70%{box-shadow:0 0 0 9px rgba(255,255,255,0)}100%{box-shadow:0 0 0 0 rgba(255,255,255,0)}}
+
+/* ---------- 状态横幅 ---------- */
+.hero{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:var(--r);
+  padding:18px 20px;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;
+  gap:20px;flex-wrap:wrap;background:linear-gradient(120deg,rgba(45,212,167,.10),rgba(18,26,35,.92) 58%)}
+.hero.warn{background:linear-gradient(120deg,rgba(245,165,36,.15),rgba(18,26,35,.92) 58%)}
+.hero.bad{background:linear-gradient(120deg,rgba(255,93,93,.18),rgba(18,26,35,.92) 58%)}
+.hero.unk{background:linear-gradient(120deg,rgba(159,176,194,.10),rgba(18,26,35,.92) 58%)}
+.hero::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(560px 200px at 0% 0%,rgba(255,255,255,.06),transparent 62%)}
+.state{font-family:var(--disp);font-size:22px;font-weight:600;letter-spacing:.03em}
+.state-sub{font-size:12.5px;color:var(--txt2);margin-top:5px}
+.flow{display:flex;align-items:center;gap:10px;position:relative;z-index:1}
+.node{min-width:96px;padding:9px 12px;border-radius:11px;background:rgba(10,14,19,.6);
+  border:1px solid var(--line);text-align:center}
+.node span{display:block;font-size:11px;color:var(--txt3);letter-spacing:.1em}
+.node b{display:block;margin-top:3px;font-family:var(--mono);font-size:14px;font-variant-numeric:tabular-nums}
+.node.ups{border-color:rgba(245,165,36,.5);background:rgba(245,165,36,.11)}
+.node.dim{opacity:.45}
+.wire{position:relative;width:34px;height:2px;background:var(--line2);border-radius:2px;overflow:hidden}
+.wire i{position:absolute;inset:0;background:linear-gradient(90deg,transparent,var(--amber),transparent);
+  transform:translateX(-100%);animation:flow 1.6s linear infinite}
+.wire.off i{animation:none;background:var(--line2)}
+@keyframes flow{to{transform:translateX(100%)}}
+
+/* ---------- 指标卡片 ---------- */
+.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:16px;
+  grid-auto-rows:minmax(108px,1fr)}
+.grid .card.wide{grid-column:span 2}
+.card{position:relative;background:linear-gradient(180deg,var(--panel2),var(--panel));
+  border:1px solid var(--line);border-radius:var(--r);padding:14px 15px;display:flex;
+  flex-direction:column;justify-content:center;overflow:hidden;animation:rise .5s both;
+  transition:transform .18s,border-color .18s,box-shadow .18s}
+.card:hover{transform:translateY(-2px);border-color:var(--line2);box-shadow:0 12px 32px rgba(0,0,0,.38)}
+.card:nth-child(1){animation-delay:.02s}.card:nth-child(2){animation-delay:.06s}
+.card:nth-child(3){animation-delay:.10s}.card:nth-child(4){animation-delay:.14s}
+.card:nth-child(5){animation-delay:.18s}.card:nth-child(6){animation-delay:.22s}
+.card:nth-child(7){animation-delay:.26s}.card:nth-child(8){animation-delay:.30s}
+.card:nth-child(9){animation-delay:.34s}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.card .l{font-size:11px;color:var(--txt3);letter-spacing:.12em;text-transform:uppercase;margin-bottom:8px}
+.card .v{font-family:var(--mono);font-size:26px;font-weight:600;color:#fff;line-height:1.1;
+  font-variant-numeric:tabular-nums}
+.card .v.spec{font-family:var(--disp);font-size:21px;letter-spacing:.01em}
+.card .u{font-size:13px;color:var(--txt3);margin-left:4px;font-weight:400}
+.meter{height:4px;border-radius:4px;background:rgba(255,255,255,.06);margin-top:11px;overflow:hidden}
+.meter i{display:block;height:100%;border-radius:4px;background:var(--blue);
+  transition:width .6s cubic-bezier(.2,.8,.2,1)}
+.meter.c-amber i{background:var(--amber)}.meter.c-teal i{background:var(--teal)}
+.meter.c-ok i{background:var(--ok)}.meter.c-blue i{background:var(--blue)}
+.card .sub{font-size:11.5px;color:var(--txt3);margin-top:8px}
+.card.empty{color:var(--txt3);font-size:13px}
+@media (max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* ---------- 面板 ---------- */
+.panel{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);
+  border-radius:var(--r);padding:16px 18px;margin-bottom:16px}
+.panel-h{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.panel h2{font-family:var(--disp);font-size:15px;font-weight:600;letter-spacing:.04em}
+.panel h3{font-size:11.5px;color:var(--txt3);letter-spacing:.12em;text-transform:uppercase;margin-bottom:11px}
+.legend{display:flex;gap:8px;flex-wrap:wrap}
+.lg{display:flex;align-items:center;gap:7px;background:transparent;border:1px solid var(--line);
+  color:var(--txt3);border-radius:999px;padding:5px 12px;font-size:12px;cursor:pointer;transition:.15s}
+.lg i{width:8px;height:8px;border-radius:50%;opacity:.35}
+.lg.on{color:var(--txt);border-color:var(--line2);background:rgba(255,255,255,.03)}
+.lg.on i{opacity:1}
+.btn{font-size:12px;color:var(--amber);text-decoration:none;border:1px solid rgba(245,165,36,.35);
+  padding:6px 13px;border-radius:9px;transition:.15s}
+.btn:hover{background:rgba(245,165,36,.12)}
+.chart-wrap{position:relative}
+canvas{width:100%;height:240px;display:block}
+.tipbox{position:absolute;display:none;pointer-events:none;background:rgba(8,12,17,.95);
+  border:1px solid var(--line2);border-radius:10px;padding:9px 11px;font-size:12px;min-width:152px;
+  box-shadow:0 12px 30px rgba(0,0,0,.5)}
+.tt-t{color:var(--txt3);font-family:var(--mono);margin-bottom:6px}
+.tt-r{display:flex;align-items:center;gap:6px;color:var(--txt2);margin-top:4px}
+.tt-r i{width:7px;height:7px;border-radius:50%}
+.tt-r b{margin-left:auto;color:#fff;font-family:var(--mono);font-weight:600}
+
+/* ---------- 事件 ---------- */
+.events{max-height:260px;overflow:auto;padding-right:4px}
+.ev{display:flex;align-items:center;gap:10px;padding:8px 6px;border-bottom:1px solid rgba(255,255,255,.045);font-size:13px}
+.ev:last-child{border-bottom:none}
+.ev .t{color:var(--txt3);font-family:var(--mono);font-size:12px;flex:0 0 auto}
+.ev .m{color:var(--txt2);min-width:0}
+.ev.empty{color:var(--txt3)}
+.k{flex:0 0 auto;padding:2px 8px;border-radius:6px;font-size:11px;line-height:16px;color:#fff;background:#334155}
+.k-mains_lost{background:#b91c1c}.k-mains_restored{background:#047857}
+.k-comm_lost{background:#b45309}.k-comm_restored{background:#0e7490}
+.k-temp_high{background:#be185d}.k-load_high{background:#a16207}
+.k-battery_weak{background:#991b1b}.k-shutdown{background:#6d28d9}
+.k-selftest,.k-start{background:#1d4ed8}.k-mqtt{background:#0f766e}
+.count{color:var(--txt3);font-size:12px;font-weight:400}
+
+/* ---------- 统计 ---------- */
+.stat{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.tile{background:rgba(10,14,19,.5);border:1px solid var(--line);border-radius:11px;padding:10px 12px}
+.tile span{display:block;font-size:11px;color:var(--txt3);letter-spacing:.08em}
+.tile b{display:block;color:#fff;font-family:var(--mono);font-size:17px;margin-top:4px;font-variant-numeric:tabular-nums}
+.tip{color:var(--txt3);font-size:12px;margin-top:10px}
+
+/* ---------- 设置 ---------- */
+.set-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media (max-width:900px){.set-grid{grid-template-columns:1fr}}
+.set-card{background:rgba(10,14,19,.45);border:1px solid var(--line);border-radius:12px;padding:14px}
+.row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin-bottom:9px;font-size:13px}
+.row:last-child{margin-bottom:0}
+.row label{display:flex;align-items:center;gap:7px;color:var(--txt2)}
+.row label.chk{cursor:pointer}
+input[type=checkbox]{width:16px;height:16px;accent-color:var(--amber)}
+.note{font-size:12px;color:var(--txt3);line-height:1.6}
+.set-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
+button{background:linear-gradient(180deg,#f7b23b,#e8960f);color:#1a1206;border:none;border-radius:10px;
+  padding:9px 18px;font-size:13px;font-weight:600;cursor:pointer;transition:filter .15s}
+button:hover{filter:brightness(1.08)}
+button.ghost{background:transparent;color:var(--txt2);border:1px solid var(--line2)}
+.save-msg{font-size:12px;color:var(--ok)}
+.foot{text-align:center;color:var(--txt3);font-size:12px;margin-top:18px;letter-spacing:.04em}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 2 4.5 13.5h5.2L8.6 22l9.9-12.2h-5.4z" fill="currentColor"/></svg>
+      <div>
+        <h1>UPS 监控</h1>
+        <p>普迪斯盾 PDSD · 串口直连 · 每 2 秒采样</p>
+      </div>
+    </div>
+    <div class="top-right">
+      <label class="field inline"><span>设备</span><select id="dev"></select></label>
+      <div class="pill unk" id="pill"><i class="dot"></i><span id="pillText">连接中</span></div>
+      <div class="stamp" id="stamp">—</div>
+    </div>
+  </header>
+
+  <section class="hero unk" id="bar">
+    <div>
+      <div class="state" id="stateTitle">连接中…</div>
+      <div class="state-sub" id="stateSub">正在读取设备状态</div>
+    </div>
+    <div class="flow" id="flow">
+      <div class="node" id="nMains"><span>市电输入</span><b id="vMains">—</b></div>
+      <div class="wire" id="w1"><i></i></div>
+      <div class="node ups" id="nUps"><span>UPS</span><b id="vUps">—</b></div>
+      <div class="wire" id="w2"><i></i></div>
+      <div class="node" id="nLoad"><span>输出 / 负载</span><b id="vLoad">—</b></div>
+    </div>
+  </section>
+
+  <section class="grid" id="grid"></section>
+
+  <section class="panel">
+    <div class="panel-h">
+      <h2>最近 60 分钟趋势</h2>
+      <div class="legend" id="legend">
+        <button class="lg on" data-k="vin"><i style="background:#5aa9ff"></i>输入电压</button>
+        <button class="lg on" data-k="load"><i style="background:#f5a524"></i>负载</button>
+        <button class="lg on" data-k="temp"><i style="background:#2dd4a7"></i>温度</button>
+      </div>
+      <a class="btn" id="csv" href="#">导出 CSV</a>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="chart"></canvas>
+      <div class="tipbox" id="tip"></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-h">
+      <h2>事件日志</h2>
+      <span class="count" id="evc"></span>
+    </div>
+    <div class="events" id="events"></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-h"><h2>电池健康与统计</h2></div>
+    <div class="stat" id="stats"></div>
+    <div class="tip" id="bhtip">暂无断电记录</div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-h">
+      <h2>设置</h2>
+      <span class="save-msg" id="saveMsg"></span>
+    </div>
+
+    <div class="set-grid">
+      <div class="set-card">
+        <h3>串口设备（修改后需在应用中心重启应用）</h3>
+        <div class="row">
+          <label>设备名 <input type="text" id="dev_name" style="min-width:120px"></label>
+          <label>串口 <input type="text" id="dev_port" placeholder="/dev/ttyUSB0" style="min-width:150px"></label>
+          <label>波特率 <input type="number" id="dev_baud" style="min-width:90px"></label>
+        </div>
+      </div>
+
+      <div class="set-card">
+        <h3>访问认证</h3>
+        <div class="row">
+          <label class="chk"><input type="checkbox" id="web_auth"> 启用访问认证</label>
+          <label>用户名 <input type="text" id="web_user" style="min-width:110px"></label>
+          <label>新密码 <input type="password" id="web_pass" placeholder="留空表示不修改" style="min-width:150px"></label>
+        </div>
+      </div>
+
+      <div class="set-card">
+        <h3>电池参数（任填一项，其余自动换算）</h3>
+        <div class="row">
+          <label>12V 电池块数 <input type="number" id="bat_blocks" min="0.5" max="10" step="0.5" style="min-width:80px" oninput="batSync('blocks')"> 块</label>
+          <label>标称电压 <input type="number" id="bat_nom" min="2" max="120" step="2" style="min-width:90px" oninput="batSync('nom')"> V</label>
+          <label>单体节数 <input type="number" id="bat_cells" min="1" max="60" style="min-width:80px" oninput="batSync('cells')"> 节</label>
+        </div>
+        <div class="row">
+          <label>电池规格（可选） <input type="text" id="bat_spec" placeholder="留空自动生成，例如 12V 9Ah ×1" style="min-width:230px"></label>
+        </div>
+        <div class="row note" id="bat_preview"></div>
+      </div>
+
+      <div class="set-card">
+        <h3>告警推送（可多选）</h3>
+        <div class="row"><label class="chk"><input type="checkbox" id="n_enabled"> 启用推送</label></div>
+        <div class="row"><label class="chk"><input type="checkbox" id="ch_feishu"> 飞书机器人</label><input type="text" id="feishu_url" placeholder="Webhook 地址"></div>
+        <div class="row"><label class="chk"><input type="checkbox" id="ch_webhook"> 通用 Webhook</label><input type="text" id="webhook_url" placeholder="https://..."></div>
+        <div class="row"><label class="chk"><input type="checkbox" id="ch_tg"> Telegram</label><input type="text" id="tg_token" placeholder="Bot Token"><input type="text" id="tg_chat" placeholder="Chat ID" style="min-width:110px"></div>
+        <div class="row"><label class="chk"><input type="checkbox" id="ch_mail"> 邮件</label>
+          <input type="text" id="mail_smtp" placeholder="SMTP 主机"><input type="number" id="mail_port" placeholder="端口" style="min-width:80px">
+          <label class="chk"><input type="checkbox" id="mail_ssl"> SSL</label>
+        </div>
+        <div class="row">
+          <input type="text" id="mail_user" placeholder="账号"><input type="password" id="mail_pass" placeholder="密码">
+          <input type="text" id="mail_to" placeholder="收件人（多个用逗号）">
+        </div>
+      </div>
+
+      <div class="set-card">
+        <h3>关机策略</h3>
+        <div class="row">
+          <label class="chk"><input type="checkbox" id="sd_enabled"> 启用自动关机</label>
+          <label class="chk"><input type="checkbox" id="sd_dry"> 仅演练（不真正关机）</label>
+        </div>
+        <div class="row">
+          <label>断电持续 <input type="number" id="sd_sec" style="min-width:80px"> 秒</label>
+          <label>温度超过 <input type="number" id="sd_temp" style="min-width:80px"> ℃</label>
+          <label>负载超过 <input type="number" id="sd_load" style="min-width:80px"> %</label>
+        </div>
+        <div class="row note">自动关机在勾选「仅演练」时只记录日志并发送通知，不会真正关机；建议先演练确认策略无误。</div>
+      </div>
+
+      <div class="set-card">
+        <h3>其他</h3>
+        <div class="row">
+          <label>自检提醒间隔 <input type="number" id="st_days" style="min-width:80px"> 天</label>
+          <label class="chk"><input type="checkbox" id="upsd_en"> 启用 NUT 兼容服务（3493）</label>
+        </div>
+        <div class="row"><label class="chk"><input type="checkbox" id="mq_enabled"> MQTT 发布</label>
+          <input type="text" id="mq_host" placeholder="Broker 地址"><input type="number" id="mq_port" placeholder="1883" style="min-width:90px">
+        </div>
+        <div class="row">
+          <input type="text" id="mq_topic" placeholder="主题前缀（ups）"><input type="text" id="mq_user" placeholder="用户名"><input type="password" id="mq_pass" placeholder="密码">
+        </div>
+      </div>
+    </div>
+
+    <div class="set-actions">
+      <button onclick="saveCfg()">保存设置</button>
+      <button class="ghost" onclick="loadCfg()">重新载入</button>
+    </div>
+  </section>
+
+  <div class="foot">普迪斯盾 PDSD · 串口直连 · 每 2 秒采样</div>
+</div>
+
+<script>
+var cur="";
+function $(id){return document.getElementById(id)}
+function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){
+  return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+
+function fmt(s){
+  var t=(s||"").toUpperCase();
+  if(!s)return ["unk","无数据","等待设备响应"];
+  if(t.indexOf("LOW-VOLT")>=0)return ["warn","市电偏低","输入电压低于 180 V，UPS 仍由市电供电"];
+  if(t.indexOf("OB")>=0)return ["bad","市电中断 · 电池供电","UPS 由电池供电，请留意剩余电量"];
+  if(t.indexOf("OL")>=0)return ["ok","市电正常","UPS 由市电供电，电池浮充中"];
+  if(t.indexOf("UNKNOWN")>=0||t.indexOf("ERROR")>=0)return ["unk","通讯异常",String(s)];
+  return ["unk",String(s),""]}
+
+var CARD=[
+  {k:"input.voltage",l:"输入电压",u:"V",min:180,max:260,c:"blue",sub:"额定 220 V ±10%"},
+  {k:"output.voltage",l:"输出电压",u:"V",min:180,max:260,c:"blue",sub:"额定 220 V ±10%"},
+  {k:"ups.load",l:"负载",u:"%",min:0,max:100,c:"amber",sub:"额定 600 W / 1000 VA"},
+  {k:"input.frequency",l:"频率",u:"Hz",min:45,max:55,c:"teal",sub:"额定 50 Hz"},
+  {k:"ups.temperature",l:"温度",u:"℃",min:15,max:60,c:"teal",sub:"字段 7，含义待确认"},
+  {k:"battery.voltage.cell",l:"电池单体电压",u:"V",min:1.6,max:2.4,c:"amber",sub:"2 V 单体 · 浮充约 2.26 V"},
+  {k:"battery.voltage",l:"电池组电压",u:"V",c:"amber",sub:""},
+  {k:"battery.charge",l:"估算电量",u:"%",min:0,max:100,c:"ok",sub:"由单体电压推算，仅供参考"},
+  {k:"ups.battery.spec",l:"电池规格",u:"",wide:1}
+];
+function cardHTML(it,d){
+  var v=d[it.k];
+  if(v===undefined||v===null||v==="")return "";
+  var num=parseFloat(v),pct=null,sub=it.sub||"";
+  if(it.wide){
+    var meta=[];
+    if(d["ups.battery.cells"])meta.push(d["ups.battery.cells"]+" 节单体");
+    if(d["battery.voltage.nominal"])meta.push("标称 "+d["battery.voltage.nominal"]+" V");
+    if(d["ups.battery.blocks"])meta.push("约 "+d["ups.battery.blocks"]+" 块 12V");
+    return '<div class="card wide"><div class="l">'+it.l+'</div>'
+      +'<div class="v spec">'+esc(v)+'</div>'
+      +'<div class="sub">'+esc(meta.join(" · ")||"未配置电池参数")+'</div></div>';
+  }
+  if(it.min!==undefined&&it.max>it.min&&!isNaN(num)){
+    pct=Math.max(0,Math.min(100,(num-it.min)/(it.max-it.min)*100));
+  }
+  if(it.k=="battery.voltage"){
+    var nom=parseFloat(d["battery.voltage.nominal"]);
+    if(nom>0){
+      sub="标称 "+d["battery.voltage.nominal"]+" V"+(d["ups.battery.cells"]?" · "+d["ups.battery.cells"]+" 节":"");
+      if(!isNaN(num))pct=Math.max(0,Math.min(100,num/(nom*1.15)*100));
+    }
+  }
+  return '<div class="card"><div class="l">'+it.l+'</div>'
+    +'<div class="v">'+esc(v)+(it.u?'<span class="u">'+it.u+'</span>':'')+'</div>'
+    +(pct===null?"":'<div class="meter c-'+it.c+'"><i style="width:'+pct.toFixed(1)+'%"></i></div>')
+    +(sub?'<div class="sub">'+esc(sub)+'</div>':'')+'</div>';
+}
+function cards(d){
+  var h="";
+  CARD.forEach(function(it){h+=cardHTML(it,d||{})});
+  $("grid").innerHTML=h||'<div class="card wide empty">暂无数据</div>';
+}
+
+function setHero(d){
+  var s=fmt(d["ups.status"]),onBat=s[0]=="bad";
+  $("bar").className="hero "+s[0];
+  $("stateTitle").textContent=s[1];
+  $("stateSub").textContent=s[2]||"";
+  $("stamp").textContent=d["ups.last_update"]||"—";
+  $("pill").className="pill "+s[0];
+  $("pillText").textContent=s[1];
+  var vin=d["input.voltage"],vout=d["output.voltage"],load=d["ups.load"];
+  $("vMains").textContent=vin?vin+" V":"—";
+  $("vUps").textContent=onBat?"电池供电":"市电供电";
+  $("vLoad").textContent=(vout?vout+" V":"—")+(load!=null?" · "+load+" %":"");
+  $("w1").className="wire"+(onBat?" off":"");
+  $("nMains").className="node"+(onBat?" dim":"");
+}
+
+var SERIES=[
+  {k:"vin",l:"输入电压",u:"V",min:180,max:260,c:"#5aa9ff"},
+  {k:"load",l:"负载",u:"%",min:0,max:100,c:"#f5a524"},
+  {k:"temp",l:"温度",u:"℃",min:15,max:60,c:"#2dd4a7"}
+];
+var vis={vin:true,load:true,temp:true};
+var lastPts=null,hoverI=-1;
+function tstr(t){return new Date(t*1000).toTimeString().slice(0,5)}
+function draw(ps){
+  lastPts=ps||[];
+  var cv=$("chart");if(!cv)return;
+  var dpr=window.devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight||240;
+  cv.width=w*dpr;cv.height=h*dpr;
+  var x=cv.getContext("2d");x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,w,h);
+  var pl=14,pr=14,pt=14,pb=24,cw=w-pl-pr,ch=h-pt-pb,n=lastPts.length;
+  if(n<2){
+    x.fillStyle="#6f8296";x.font='12px '+getComputedStyle(document.body).fontFamily;
+    x.textAlign="center";x.fillText("暂无历史数据（设备刚连接或采样不足）",w/2,h/2);
+    $("tip").style.display="none";return;
+  }
+  function px(i){return pl+cw*i/(n-1)}
+  var act=SERIES.filter(function(s){return vis[s.k]});
+  var bh=act.length?ch/act.length:ch;
+  function band(s){
+    var bi=act.indexOf(s);if(bi<0)return null;
+    var top=pt+bh*bi,inner=bh*0.76,pad=(bh-inner)/2;
+    return {top:top,pad:pad,inner:inner};
+  }
+  function py(v,s){
+    var b=band(s);if(!b)return null;
+    var y=b.top+b.pad+b.inner-(v-s.min)/(s.max-s.min)*b.inner;
+    return Math.max(b.top+b.pad,Math.min(b.top+b.pad+b.inner,y));
+  }
+  act.forEach(function(s,bi){
+    var b=band(s);
+    if(bi%2===0){x.fillStyle="rgba(255,255,255,.02)";x.fillRect(pl,b.top,cw,bh)}
+    x.strokeStyle="rgba(255,255,255,.05)";x.lineWidth=1;
+    x.beginPath();x.moveTo(pl,Math.round(b.top)+.5);x.lineTo(w-pr,Math.round(b.top)+.5);x.stroke();
+    x.beginPath();x.strokeStyle=s.c;x.lineWidth=2;x.lineJoin="round";x.lineCap="round";
+    var started=false;
+    for(var i=0;i<n;i++){
+      var v=lastPts[i][s.k];if(v==null)continue;
+      var y=py(v,s);
+      if(!started){x.moveTo(px(i),y);started=true}else{x.lineTo(px(i),y)}
+    }
+    x.stroke();
+    x.save();x.globalAlpha=.8;x.fillStyle=s.c;
+    x.font='11px "JetBrains Mono",Consolas,monospace';x.textAlign="left";
+    x.fillText(s.l+"  "+s.min+"–"+s.max+" "+s.u,pl+8,b.top+b.pad+11);
+    x.restore();
+  });
+  if(hoverI>=0&&hoverI<n){
+    var hx=px(hoverI);
+    x.strokeStyle="rgba(255,255,255,.28)";x.lineWidth=1;
+    x.beginPath();x.moveTo(hx,pt);x.lineTo(hx,pt+ch);x.stroke();
+    act.forEach(function(s){
+      var v=lastPts[hoverI][s.k];if(v==null)return;
+      var y=py(v,s);if(y===null)return;
+      x.fillStyle=s.c;x.beginPath();x.arc(hx,y,3.5,0,Math.PI*2);x.fill();
+    });
+  }
+  x.fillStyle="#6f8296";x.font='11px "JetBrains Mono",Consolas,monospace';
+  x.textAlign="left";x.fillText(tstr(lastPts[0].t),pl,h-7);
+  x.textAlign="right";x.fillText(tstr(lastPts[n-1].t),w-pr,h-7);
+  x.textAlign="left";
+}
+function bindChart(){
+  var cv=$("chart"),tip=$("tip");
+  cv.addEventListener("mousemove",function(e){
+    if(!lastPts||lastPts.length<2)return;
+    var r=cv.getBoundingClientRect(),x=e.clientX-r.left;
+    var pl=14,pr=14,cw=r.width-pl-pr,n=lastPts.length;
+    var i=Math.round((x-pl)/cw*(n-1));i=Math.max(0,Math.min(n-1,i));hoverI=i;
+    var p=lastPts[i],html='<div class="tt-t">'+tstr(p.t)+'</div>';
+    SERIES.forEach(function(s){
+      if(!vis[s.k])return;
+      html+='<div class="tt-r"><i style="background:'+s.c+'"></i>'+s.l
+        +'<b>'+(p[s.k]==null?"—":p[s.k]+" "+s.u)+'</b></div>';
+    });
+    tip.innerHTML=html;tip.style.display="block";
+    tip.style.left=Math.min(r.width-170,Math.max(8,x+14))+"px";tip.style.top="12px";
+    draw(lastPts);
+  });
+  cv.addEventListener("mouseleave",function(){hoverI=-1;tip.style.display="none";draw(lastPts)});
+  var lg=$("legend");
+  if(lg)lg.querySelectorAll(".lg").forEach(function(b){
+    b.addEventListener("click",function(){
+      var k=b.getAttribute("data-k");vis[k]=!vis[k];
+      b.classList.toggle("on",vis[k]);draw(lastPts);
+    });
+  });
+  window.addEventListener("resize",function(){draw(lastPts)});
+}
+
+var KN={mains_lost:"市电中断",mains_restored:"市电恢复",comm_lost:"通讯中断",comm_restored:"通讯恢复",
+  temp_high:"温度高",load_high:"负载高",battery_weak:"电池弱",shutdown:"关机",selftest:"自检",
+  start:"启动",mqtt:"MQTT",config:"设置",web_auth:"认证"};
+function evs(l){
+  var b=$("events");
+  $("evc").textContent=l&&l.length?("共 "+l.length+" 条"):"";
+  if(!l||!l.length){b.innerHTML='<div class="ev empty"><span class="t">—</span><span>暂无事件</span></div>';return}
+  b.innerHTML=l.map(function(e){
+    var kind=e.kind||"start";
+    return '<div class="ev"><span class="t">'+esc((e.time||"").slice(11))+'</span>'
+      +'<span class="k k-'+esc(kind)+'">'+esc(KN[kind]||kind)+'</span>'
+      +'<span class="m">'+esc((e.dev?"["+e.dev+"] ":"")+(e.msg||""))+'</span></div>';
+  }).join("");
+}
+function renderStats(st){
+  $("stats").innerHTML=((st&&st.cards)||[]).map(function(c){
+    return '<div class="tile"><span>'+esc(c[0])+'</span><b>'+esc(c[1])+'</b></div>';
+  }).join("");
+  $("bhtip").textContent=(st&&st.bh)||"暂无断电记录";
+}
+
+async function refresh(){
+  try{
+    var d=await (await fetch("/api/ups?dev="+encodeURIComponent(cur))).json();
+    setHero(d);cards(d);
+  }catch(e){
+    $("bar").className="hero unk";
+    $("stateTitle").textContent="监控服务无响应";
+    $("stateSub").textContent="请确认应用正在运行";
+    $("pill").className="pill unk";$("pillText").textContent="离线";
+  }
+  try{draw(await (await fetch("/api/history?mins=60&dev="+encodeURIComponent(cur))).json())}catch(e){}
+  try{evs(await (await fetch("/api/events")).json())}catch(e){}
+  try{renderStats(await (await fetch("/api/stats?dev="+encodeURIComponent(cur))).json())}catch(e){}
+}
+
+async function initDevs(){
+  try{
+    var ds=await (await fetch("/api/devices")).json();
+    var sel=$("dev");sel.innerHTML="";
+    ds.forEach(function(n){var o=document.createElement("option");o.value=n;o.textContent=n;sel.appendChild(o)});
+    if(ds.length){cur=ds[0];sel.value=cur}
+    sel.onchange=function(){cur=sel.value;$("csv").href="/api/history.csv?dev="+encodeURIComponent(cur);refresh()};
+    $("csv").href="/api/history.csv?dev="+encodeURIComponent(cur);
+  }catch(e){}
+}
+
+var CFG_CACHE=null;
+function batSync(src){
+  var cells;
+  if(src=="blocks"){cells=Math.round(parseFloat($("bat_blocks").value||0)*6)}
+  else if(src=="nom"){cells=Math.round(parseFloat($("bat_nom").value||0)/2)}
+  else{cells=Math.round(parseFloat($("bat_cells").value||0))}
+  if(!isFinite(cells)||cells<1)cells=1;
+  if(cells>60)cells=60;
+  if(src!="cells")$("bat_cells").value=cells;
+  if(src!="blocks")$("bat_blocks").value=+(cells/6).toFixed(2);
+  if(src!="nom")$("bat_nom").value=cells*2;
+  batPreview();
+}
+function batPreview(){
+  var cells=parseInt($("bat_cells").value||6);
+  var blocks=(cells/6).toFixed(2).replace(/\.?0+$/,"");
+  $("bat_preview").textContent="换算结果："+cells+" 节单体（2V/节）· 电池组标称 "+(cells*2)
+    +" V · 约 "+blocks+" 块 12V 电池；电池组电压 = 单体电压 × "+cells
+    +"；估算电量 = (单体电压 − 1.67) / 0.53 × 100，仅供参考。";
+}
+function loadCfg(){
+  fetch("/api/config").then(r=>r.json()).then(function(c){
+    CFG_CACHE=c;
+    var dv=(c.devices||[])[0]||{};
+    $("dev_name").value=dv.name||"PDSD-UPS";
+    $("dev_port").value=dv.port||"/dev/ttyUSB0";
+    $("dev_baud").value=dv.baud||2400;
+    var w=c.web||{};
+    $("web_auth").checked=w.auth_enabled!==false;
+    $("web_user").value=w.username||"admin";
+    $("web_pass").value=w.password||"";
+    $("upsd_en").checked=(c.upsd||{}).enabled!==false;
+    var b=c.battery||{};
+    $("bat_cells").value=b.cells||6;
+    $("bat_spec").value=b.spec||"";
+    batSync("cells");
+    var n=c.notify||{};
+    $("n_enabled").checked=!!n.enabled;
+    $("ch_feishu").checked=!!(n.feishu||{}).enabled;$("feishu_url").value=(n.feishu||{}).webhook||"";
+    $("ch_webhook").checked=!!(n.webhook||{}).enabled;$("webhook_url").value=(n.webhook||{}).url||"";
+    $("ch_tg").checked=!!(n.telegram||{}).enabled;$("tg_token").value=(n.telegram||{}).token||"";
+    $("tg_chat").value=(n.telegram||{}).chat_id||"";
+    var m=n.email||{};
+    $("ch_mail").checked=!!m.enabled;$("mail_smtp").value=m.smtp||"";
+    $("mail_port").value=m.port||465;$("mail_ssl").checked=!!m.ssl;
+    $("mail_user").value=m.user||"";$("mail_pass").value=m.password||"";$("mail_to").value=m.to||"";
+    var s=c.shutdown||{};
+    $("sd_enabled").checked=!!s.enabled;$("sd_dry").checked=!!s.dry_run;
+    $("sd_sec").value=s.on_battery_seconds;$("sd_temp").value=s.on_temp_c;
+    $("sd_load").value=s.on_load_percent;$("st_days").value=c.self_test_reminder_days;
+    var q=c.mqtt||{};
+    $("mq_enabled").checked=!!q.enabled;$("mq_host").value=q.host||"";
+    $("mq_port").value=q.port||1883;$("mq_topic").value=q.topic||"ups";
+    $("mq_user").value=q.user||"";$("mq_pass").value=q.password||"";
+  });
+}
+function saveCfg(){
+  var old=(CFG_CACHE&&CFG_CACHE.devices)||[];
+  var first=old[0]||{name:"PDSD-UPS",port:"/dev/ttyUSB0",baud:2400,enabled:true};
+  var dev={name:($("dev_name").value||"").trim()||first.name,
+           port:($("dev_port").value||"").trim()||first.port,
+           baud:parseInt($("dev_baud").value||first.baud||2400),
+           enabled:first.enabled!==false};
+  var c={devices:[dev].concat(old.slice(1)),
+    notify:{enabled:$("n_enabled").checked,
+      events:["mains_lost","mains_restored","comm_lost","comm_restored","temp_high","load_high","battery_weak","shutdown"],
+      feishu:{enabled:$("ch_feishu").checked,webhook:$("feishu_url").value},
+      webhook:{enabled:$("ch_webhook").checked,url:$("webhook_url").value},
+      telegram:{enabled:$("ch_tg").checked,token:$("tg_token").value,chat_id:$("tg_chat").value},
+      email:{enabled:$("ch_mail").checked,smtp:$("mail_smtp").value,port:parseInt($("mail_port").value||465),
+        ssl:$("mail_ssl").checked,user:$("mail_user").value,password:$("mail_pass").value,to:$("mail_to").value}},
+    shutdown:{enabled:$("sd_enabled").checked,dry_run:$("sd_dry").checked,
+      on_battery_seconds:parseInt($("sd_sec").value||300),on_temp_c:parseInt($("sd_temp").value||55),
+      on_load_percent:parseInt($("sd_load").value||95)},
+    self_test_reminder_days:parseInt($("st_days").value||90),
+    mqtt:{enabled:$("mq_enabled").checked,host:$("mq_host").value,port:parseInt($("mq_port").value||1883),
+      topic:$("mq_topic").value||"ups",user:$("mq_user").value,password:$("mq_pass").value},
+    prometheus:{enabled:true},
+    web:{auth_enabled:$("web_auth").checked,username:($("web_user").value||"").trim()||"admin",
+      password:$("web_pass").value},
+    upsd:{enabled:$("upsd_en").checked},
+    battery:{cells:parseInt($("bat_cells").value||6),
+      blocks:parseFloat($("bat_blocks").value||1),
+      nominal_v:parseInt($("bat_nom").value||12),
+      spec:($("bat_spec").value||"").trim()}};
+  fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(c)})
+    .then(r=>r.json()).then(function(j){
+      var m=$("saveMsg");
+      if(j&&j.need_restart){
+        m.textContent="已保存，部分配置需重启应用后生效";
+        alert("串口 / 监听地址 / upsd 等配置已修改，需在应用中心重启本应用后生效。");
+      }else{m.textContent="已保存 ✓"}
+      setTimeout(function(){m.textContent=""},4000);
+    }).catch(function(){$("saveMsg").textContent="保存失败"});
+}
+
+bindChart();
+initDevs().then(function(){loadCfg();refresh()});
+setInterval(refresh,5000);
+</script>
+</body>
+</html>
