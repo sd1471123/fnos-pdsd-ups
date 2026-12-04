@@ -3,7 +3,7 @@
 普迪斯盾 PDSD UPS 串口直连监控 v0.0.2
 
 协议：UPSLINK 变种，仅支持 Q1 查询
-响应： (输入V 输出V 输入V2 负载% 频率Hz 充电电流A 温度℃ 状态位
+响应： (输入V 输出V 输入V2 负载% 频率Hz 电池单体电压V 温度℃ 状态位
 
 功能：
   - 多 UPS 支持（串口/USB 转串口）
@@ -422,7 +422,7 @@ def parse_q1(raw, dev_cfg):
         vin2 = float(p[2]) if len(p) > 2 else 0.0
         load = int(float(p[3])) if len(p) > 3 else 0
         freq = float(p[4]) if len(p) > 4 else 0.0
-        cur = float(p[5]) if len(p) > 5 else 0.0
+        cell_v = float(p[5]) if len(p) > 5 else 0.0
         temp = float(p[6]) if len(p) > 6 else 0.0
         bits = p[7] if len(p) > 7 else "00000000"
     except Exception as e:
@@ -441,7 +441,7 @@ def parse_q1(raw, dev_cfg):
     d["input.voltage.secondary"] = "%.1f" % vin2
     d["ups.load"] = str(load)
     d["input.frequency"] = "%.1f" % freq
-    d["battery.current"] = "%.2f" % cur
+    d["battery.voltage.cell"] = "%.2f" % cell_v
     d["ups.temperature"] = "%.1f" % temp
     d["ups.status_bits"] = bits
     d["ups.mfr"] = "PDSD (普迪斯盾)"
@@ -451,7 +451,7 @@ def parse_q1(raw, dev_cfg):
     d["ups.last_update"] = time.strftime("%Y-%m-%d %H:%M:%S")
 
     point = {"t": int(time.time()), "vin": round(vin, 1), "vout": round(vout, 1),
-             "load": load, "freq": round(freq, 1), "cur": round(cur, 2),
+             "load": load, "freq": round(freq, 1), "cell_v": round(cell_v, 2),
              "temp": round(temp, 1), "mains": 1 if mains else 0}
     return d, point
 
@@ -467,11 +467,11 @@ def append_history(name, point):
         new = not os.path.exists(path)
         with open(path, "a", encoding="utf-8") as f:
             if new:
-                f.write("time,vin,vout,load,freq,current,temp,mains\n")
+                f.write("time,vin,vout,load,freq,cell_v,temp,mains\n")
             f.write("%s,%.1f,%.1f,%d,%.1f,%.2f,%.1f,%d\n" % (
                 time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(point["t"])),
                 point["vin"], point["vout"], point["load"],
-                point["freq"], point["cur"], point["temp"], point["mains"]))
+                point["freq"], point["cell_v"], point["temp"], point["mains"]))
         if os.path.getsize(path) > 5 * 1024 * 1024:
             with open(path, "r", encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
@@ -888,7 +888,7 @@ function fmt(s){if(!s)return["unk","⚪ 无数据"];var t=s.toUpperCase();
  return["unk","⚡ "+s]}
 function cards(d){var g=$("grid");g.innerHTML="";
  [["input.voltage","输入电压","V"],["output.voltage","输出电压","V"],["ups.load","负载","%"],
-  ["input.frequency","频率","Hz"],["ups.temperature","温度","℃"],["battery.current","充电电流","A"]
+  ["input.frequency","频率","Hz"],["ups.temperature","温度","℃"],["battery.voltage.cell","电池单体电压","V"]
  ].forEach(function(it){var v=d[it[0]];if(v===undefined)return;
   g.innerHTML+='<div class="card"><div class="l">'+it[1]+'</div><div class="v">'+v+'<span class="u">'+it[2]+'</span></div></div>'})}
 function draw(ps){var cv=$("chart"),dpr=window.devicePixelRatio||1,w=cv.clientWidth,h=215;
@@ -1082,7 +1082,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 with open(history_file(dev), "rb") as f:
                     body = f.read()
             except Exception:
-                body = b"time,vin,vout,load,freq,current,temp,mains\n"
+                body = b"time,vin,vout,load,freq,cell_v,temp,mains\n"
             self._send(200, "text/csv; charset=utf-8", body,
                        {"Content-Disposition": 'attachment; filename="ups_history.csv"'})
 
@@ -1177,7 +1177,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 lines.append('pdsd_load_percent{%s} %s' % (lb, p["load"]))
                 lines.append('pdsd_frequency_hz{%s} %s' % (lb, p["freq"]))
                 lines.append('pdsd_temperature_celsius{%s} %s' % (lb, p["temp"]))
-                lines.append('pdsd_charge_current_amp{%s} %s' % (lb, p["cur"]))
+                lines.append('pdsd_battery_cell_voltage{%s} %s' % (lb, p["cell_v"]))
                 lines.append('pdsd_mains_up{%s} %d' % (lb, p["mains"]))
             lines.append('pdsd_up{%s} %d' % (lb, 1 if d.get("ups.status") not in ("UNKNOWN", "COMM-ERROR") else 0))
         return "\n".join(lines) + "\n"
