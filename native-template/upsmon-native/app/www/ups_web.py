@@ -809,8 +809,10 @@ select{background:#182231;color:#dbe4ee;border:1px solid #2b3b4d;border-radius:7
 .bat{background:linear-gradient(90deg,#7c2d12,#9a3412)}
 .off{background:linear-gradient(90deg,#7f1d1d,#991b1b)}
 .unk{background:linear-gradient(90deg,#334155,#475569)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(166px,1fr));gap:12px;margin-bottom:16px}
-.card{background:#182231;border:1px solid #22303f;border-radius:11px;padding:13px 14px}
+.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:16px;grid-auto-rows:minmax(86px,1fr)}
+.grid .card.wide{grid-column:span 2}
+@media (max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.card{background:#182231;border:1px solid #22303f;border-radius:11px;padding:13px 14px;display:flex;flex-direction:column;justify-content:center}
 .card .l{font-size:11px;color:#7f94a8;margin-bottom:6px}
 .card .v{font-size:25px;font-weight:700;color:#f1f5f9}
 .card .u{font-size:13px;color:#7f94a8;margin-left:3px;font-weight:400}
@@ -949,9 +951,9 @@ function fmt(s){if(!s)return["unk","⚪ 无数据"];var t=s.toUpperCase();
 function cards(d){var g=$("grid");g.innerHTML="";
  [["input.voltage","输入电压","V"],["output.voltage","输出电压","V"],["ups.load","负载","%"],
   ["input.frequency","频率","Hz"],["ups.temperature","温度","℃"],["battery.voltage.cell","电池单体电压","V"],
-  ["battery.voltage","电池组电压","V"],["battery.charge","估算电量","%"],["ups.battery.spec","电池规格",""]
+  ["battery.voltage","电池组电压","V"],["battery.charge","估算电量","%"],["ups.battery.spec","电池规格","",2]
  ].forEach(function(it){var v=d[it[0]];if(v===undefined)return;
-  g.innerHTML+='<div class="card"><div class="l">'+it[1]+'</div><div class="v">'+v+'<span class="u">'+it[2]+'</span></div></div>'})}
+  g.innerHTML+='<div class="card'+(it[3]===2?" wide":"")+'"><div class="l">'+it[1]+'</div><div class="v">'+v+'<span class="u">'+it[2]+'</span></div></div>'})}
 function draw(ps){var cv=$("chart"),dpr=window.devicePixelRatio||1,w=cv.clientWidth,h=215;
  cv.width=w*dpr;cv.height=h*dpr;var x=cv.getContext("2d");x.scale(dpr,dpr);x.clearRect(0,0,w,h);
  if(!ps||ps.length<2)return;var pl=36,pr=8,pt=10,pb=18,cw=w-pl-pr,ch=h-pt-pb,n=ps.length;
