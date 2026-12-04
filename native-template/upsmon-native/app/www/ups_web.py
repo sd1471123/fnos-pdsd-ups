@@ -86,6 +86,7 @@ DEFAULT_CONFIG = {
     "prometheus": {"enabled": True},
     "web": {"host": "0.0.0.0", "auth_enabled": True, "username": "admin", "password": ""},
     "upsd": {"enabled": True},
+    "battery": {"cells": 6, "spec": "12V 9Ah ×1"},
 }
 
 # ==================== 配置 ====================
@@ -166,13 +167,48 @@ def ensure_web_password():
     log_event("web_auth", "已生成 Web 访问密码（详见 main.log）")
 
 
+def _num(v):
+    try:
+        return float(v)
+    except Exception:
+        return None
+
+
+def normalize_battery(bat):
+    """电池参数归一化：单体节数 / 12V 电池块数 / 电池组标称电压 任填一项即可。
+
+    统一换算为单体节数（2V/节）：块数 × 6，标称电压 ÷ 2。
+    """
+    bat = dict(bat or {})
+    cells = bat.get("cells")
+    if cells in (None, ""):
+        blocks = _num(bat.get("blocks"))
+        nominal = _num(bat.get("nominal_v"))
+        if blocks is not None:
+            cells = blocks * 6
+        elif nominal is not None:
+            cells = nominal / 2.0
+        else:
+            cells = 6
+    c = _num(cells)
+    cells = int(round(c)) if c is not None else 6
+    cells = max(1, min(60, cells))
+    return {"cells": cells, "spec": str(bat.get("spec", "") or "").strip()}
+
+
 def load_config():
-    cfg = DEFAULT_CONFIG
+    cfg = deep_merge(DEFAULT_CONFIG, {})
     try:
         with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-            cfg = deep_merge(DEFAULT_CONFIG, json.load(f))
+            raw_cfg = json.load(f)
+        if isinstance(raw_cfg, dict):
+            # 先把文件里的 blocks / nominal_v 换算成 cells，避免被默认值覆盖
+            if isinstance(raw_cfg.get("battery"), dict):
+                raw_cfg["battery"] = normalize_battery(raw_cfg["battery"])
+            cfg = deep_merge(DEFAULT_CONFIG, raw_cfg)
     except Exception:
         pass
+    cfg["battery"] = normalize_battery(cfg.get("battery"))
     return cfg
 
 
@@ -441,7 +477,20 @@ def parse_q1(raw, dev_cfg):
     d["input.voltage.secondary"] = "%.1f" % vin2
     d["ups.load"] = str(load)
     d["input.frequency"] = "%.1f" % freq
+    bat = normalize_battery(CFG.get("battery"))
+    cells = bat["cells"]
+    pack_v = cell_v * cells
+    soc = max(0, min(100, int(round((cell_v - 1.67) / 0.53 * 100))))
+    spec = bat["spec"] or "%d 节单体（标称 %d V）" % (cells, cells * 2)
+
     d["battery.voltage.cell"] = "%.2f" % cell_v
+    d["battery.voltage"] = "%.2f" % pack_v
+    d["battery.voltage.nominal"] = "%.1f" % (2.0 * cells)
+    d["battery.charge"] = str(soc)
+    d["battery.type"] = "PbAc"
+    d["ups.battery.cells"] = str(cells)
+    d["ups.battery.blocks"] = ("%.2f" % (cells / 6.0)).rstrip("0").rstrip(".")
+    d["ups.battery.spec"] = spec
     d["ups.temperature"] = "%.1f" % temp
     d["ups.status_bits"] = bits
     d["ups.mfr"] = "PDSD (普迪斯盾)"
@@ -840,6 +889,17 @@ button.ghost{background:#243447}
       <label>新密码 <input type="password" id="web_pass" placeholder="留空表示不修改" style="min-width:160px"></label>
     </div>
 
+    <h3>电池参数（任填一项，其余自动换算；保存即生效）</h3>
+    <div class="row">
+      <label>12V 电池块数 <input type="number" id="bat_blocks" min="0.5" max="10" step="0.5" style="min-width:80px" oninput="batSync('blocks')"> 块</label>
+      <label>电池组标称电压 <input type="number" id="bat_nom" min="2" max="120" step="2" style="min-width:90px" oninput="batSync('nom')"> V</label>
+      <label>单体节数 <input type="number" id="bat_cells" min="1" max="60" style="min-width:80px" oninput="batSync('cells')"> 节</label>
+    </div>
+    <div class="row">
+      <label>电池规格（可选） <input type="text" id="bat_spec" placeholder="留空自动生成，例如 12V 9Ah ×1" style="min-width:240px"></label>
+    </div>
+    <div class="row" id="bat_preview" style="font-size:12px;color:#5c7185"></div>
+
     <h3>告警推送（可多选）</h3>
     <div class="row"><label><input type="checkbox" id="n_enabled"> 启用推送</label></div>
     <div class="row"><label><input type="checkbox" id="ch_feishu"> 飞书机器人</label><input type="text" id="feishu_url" placeholder="Webhook 地址"></div>
@@ -888,7 +948,8 @@ function fmt(s){if(!s)return["unk","⚪ 无数据"];var t=s.toUpperCase();
  return["unk","⚡ "+s]}
 function cards(d){var g=$("grid");g.innerHTML="";
  [["input.voltage","输入电压","V"],["output.voltage","输出电压","V"],["ups.load","负载","%"],
-  ["input.frequency","频率","Hz"],["ups.temperature","温度","℃"],["battery.voltage.cell","电池单体电压","V"]
+  ["input.frequency","频率","Hz"],["ups.temperature","温度","℃"],["battery.voltage.cell","电池单体电压","V"],
+  ["battery.voltage","电池组电压","V"],["battery.charge","估算电量","%"],["ups.battery.spec","电池规格",""]
  ].forEach(function(it){var v=d[it[0]];if(v===undefined)return;
   g.innerHTML+='<div class="card"><div class="l">'+it[1]+'</div><div class="v">'+v+'<span class="u">'+it[2]+'</span></div></div>'})}
 function draw(ps){var cv=$("chart"),dpr=window.devicePixelRatio||1,w=cv.clientWidth,h=215;
@@ -931,6 +992,20 @@ async function initDevs(){
  }catch(e){}
 }
 var CFG_CACHE=null;
+function batSync(src){
+ var cells;
+ if(src=="blocks"){cells=Math.round(parseFloat($("bat_blocks").value||0)*6)}
+ else if(src=="nom"){cells=Math.round(parseFloat($("bat_nom").value||0)/2)}
+ else{cells=Math.round(parseFloat($("bat_cells").value||0))}
+ if(!isFinite(cells)||cells<1)cells=1; if(cells>60)cells=60;
+ if(src!="cells")$("bat_cells").value=cells;
+ if(src!="blocks")$("bat_blocks").value=+(cells/6).toFixed(2);
+ if(src!="nom")$("bat_nom").value=cells*2;
+ batPreview()}
+function batPreview(){
+ var cells=parseInt($("bat_cells").value||6);
+ var blocks=(cells/6).toFixed(2).replace(/\.?0+$/,"");
+ $("bat_preview").textContent="换算结果："+cells+" 节单体（2V/节）· 电池组标称 "+(cells*2)+" V · 约 "+blocks+" 块 12V 电池；电池组电压 = 单体电压 × "+cells+"；估算电量 = (单体电压 − 1.67) / 0.53 × 100，仅供参考。"}
 function loadCfg(){
  fetch("/api/config").then(r=>r.json()).then(function(c){
   CFG_CACHE=c;
@@ -943,6 +1018,10 @@ function loadCfg(){
   $("web_user").value=w.username||"admin";
   $("web_pass").value=w.password||"";
   $("upsd_en").checked=(c.upsd||{}).enabled!==false;
+  var b=c.battery||{};
+  $("bat_cells").value=b.cells||6;
+  $("bat_spec").value=b.spec||"";
+  batSync("cells");
   $("n_enabled").checked=!!c.notify.enabled;
   $("ch_feishu").checked=!!c.notify.feishu.enabled; $("feishu_url").value=c.notify.feishu.webhook||"";
   $("ch_webhook").checked=!!c.notify.webhook.enabled; $("webhook_url").value=c.notify.webhook.url||"";
@@ -982,7 +1061,11 @@ function saveCfg(){
   prometheus:{enabled:true},
    web:{auth_enabled:$("web_auth").checked,username:($("web_user").value||"").trim()||"admin",
         password:$("web_pass").value},
-   upsd:{enabled:$("upsd_en").checked}};
+   upsd:{enabled:$("upsd_en").checked},
+   battery:{cells:parseInt($("bat_cells").value||6),
+            blocks:parseFloat($("bat_blocks").value||1),
+            nominal_v:parseInt($("bat_nom").value||12),
+            spec:($("bat_spec").value||"").trim()}};
  fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(c)})
   .then(r=>r.json()).then(function(j){var m=$("saveMsg");
    if(j&&j.need_restart){m.textContent="已保存，部分配置需重启应用后生效";
@@ -1121,7 +1204,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # 页面未提交 devices 时保留现有串口配置，避免被默认值覆盖
             if not patch.get("devices"):
                 patch["devices"] = old_devices
+            # 同理：页面未提交电池参数时保留现有值
+            if not patch.get("battery") and old_cfg.get("battery"):
+                patch["battery"] = old_cfg["battery"]
+            # 页面只填了块数或标称电压时，先换算成节数，避免被默认 cells 覆盖
+            if isinstance(patch.get("battery"), dict):
+                patch["battery"] = normalize_battery(patch["battery"])
             merged = restore_secrets(deep_merge(DEFAULT_CONFIG, patch), old_cfg)
+            merged["battery"] = normalize_battery(merged.get("battery"))
             CFG = save_config(merged)
             new_web = CFG.get("web", {}) or {}
             old_web = old_cfg.get("web", {}) or {}
@@ -1179,6 +1269,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 lines.append('pdsd_temperature_celsius{%s} %s' % (lb, p["temp"]))
                 lines.append('pdsd_battery_cell_voltage{%s} %s' % (lb, p["cell_v"]))
                 lines.append('pdsd_mains_up{%s} %d' % (lb, p["mains"]))
+            if d.get("battery.voltage"):
+                lines.append('pdsd_battery_voltage{%s} %s' % (lb, d["battery.voltage"]))
+            if d.get("battery.charge"):
+                lines.append('pdsd_battery_charge_percent{%s} %s' % (lb, d["battery.charge"]))
             lines.append('pdsd_up{%s} %d' % (lb, 1 if d.get("ups.status") not in ("UNKNOWN", "COMM-ERROR") else 0))
         return "\n".join(lines) + "\n"
 
