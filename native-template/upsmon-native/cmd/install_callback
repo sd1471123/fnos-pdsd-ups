@@ -1,82 +1,77 @@
 #!/bin/bash
-set -e
+# 安装后回调：安装依赖、探测串口、写入默认配置
+# 注意：任何一步失败都不阻断安装，缺失依赖会在服务日志中提示
 
 PKG_NAME="upsmon-nut"
-VAR_DIR="${TRIM_PKGVAR:-/var/packages/${PKG_NAME}/var}"
-APP_DEST="${TRIM_APPDEST:-/var/packages/${PKG_NAME}/target}"
+VAR_DIR="${TRIM_PKGVAR:-/usr/local/apps/@appdata/${PKG_NAME}}"
+CFG_FILE="${VAR_DIR}/config.json"
 
-mkdir -p "${VAR_DIR}"
-log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "${VAR_DIR}/install.log"; }
+echo "[upsmon] 安装后回调开始"
 
-log "===== UPS监控(PDSD直连) 安装开始 ====="
+mkdir -p "${VAR_DIR}" 2>/dev/null || true
 
-# ====================
-# 1. 只需要 python3 + pyserial（不需要 NUT 驱动！）
-# ====================
-log "安装 python3 + pip..."
-apt-get update >> "${VAR_DIR}/install.log" 2>&1 || true
-apt-get install -y python3 python3-pip >> "${VAR_DIR}/install.log" 2>&1
+# ---------- 1. Python 依赖 ----------
+export DEBIAN_FRONTEND=noninteractive
 
-log "安装 pyserial..."
-pip3 install --break-system-packages pyserial >> "${VAR_DIR}/install.log" 2>&1
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "[upsmon] 未检测到 python3，尝试安装…"
+    apt-get update -qq >/dev/null 2>&1 || true
+    apt-get install -y -qq python3 python3-pip >/dev/null 2>&1 || true
+fi
 
-log "安装 paho-mqtt（可选，失败不影响使用）..."
-pip3 install --break-system-packages paho-mqtt >> "${VAR_DIR}/install.log" 2>&1 || true
+if command -v python3 >/dev/null 2>&1; then
+    if ! python3 -c "import serial" >/dev/null 2>&1; then
+        echo "[upsmon] 安装 pyserial…"
+        apt-get install -y -qq python3-serial >/dev/null 2>&1 \
+            || python3 -m pip install --break-system-packages pyserial >/dev/null 2>&1 \
+            || python3 -m pip install pyserial >/dev/null 2>&1 \
+            || true
+    fi
+    if ! python3 -c "import paho.mqtt.client" >/dev/null 2>&1; then
+        echo "[upsmon] 安装 paho-mqtt（可选依赖，失败不影响监控）…"
+        python3 -m pip install --break-system-packages paho-mqtt >/dev/null 2>&1 \
+            || python3 -m pip install paho-mqtt >/dev/null 2>&1 \
+            || true
+    fi
+    if python3 -c "import serial" >/dev/null 2>&1; then
+        echo "[upsmon] pyserial 就绪"
+    else
+        echo "[upsmon] 警告：pyserial 未安装成功，服务将无法读取串口，请查看 main.log"
+    fi
+else
+    echo "[upsmon] 警告：未安装 python3，服务无法启动"
+fi
 
-# ====================
-# 2. 自动探测串口设备
-# ====================
-log "探测串口设备..."
-SERIAL_DEVICE=""
-for dev in /dev/ttyUSB0 /dev/ttyUSB1 /dev/ttyACM0 /dev/ttyS0 /dev/ttyS1; do
-    if [ -e "${dev}" ]; then
-        # 检查是不是 CH340 或者其他串口设备
-        if echo "${dev}" | grep -q "USB"; then
-            SERIAL_DEVICE="${dev}"
-            break
-        fi
+# ---------- 2. 探测串口 ----------
+SERIAL_PORT=""
+for dev in /dev/ttyUSB* /dev/ttyACM*; do
+    [ -e "${dev}" ] || continue
+    chmod 666 "${dev}" 2>/dev/null || true
+    if [ -z "${SERIAL_PORT}" ]; then
+        SERIAL_PORT="${dev}"
     fi
 done
 
-if [ -z "${SERIAL_DEVICE}" ]; then
-    SERIAL_DEVICE="/dev/ttyUSB0"
-    log "⚠️ 未检测到 USB 转串口设备，使用默认 ${SERIAL_DEVICE}"
+if [ -n "${SERIAL_PORT}" ]; then
+    echo "[upsmon] 检测到串口：${SERIAL_PORT}"
 else
-    log "✅ 检测到串口: ${SERIAL_DEVICE}"
+    SERIAL_PORT="/dev/ttyUSB0"
+    echo "[upsmon] 未检测到 /dev/ttyUSB*，使用默认 ${SERIAL_PORT}（接入 UPS 后可在页面修改）"
 fi
 
-# 权限修复
-chmod 666 "${SERIAL_DEVICE}" 2>/dev/null || true
-if command -v usermod >/dev/null 2>&1; then
-    usermod -aG dialout root 2>/dev/null || true
-fi
-
-# ====================
-# 3. 写入配置文件（让 Python 脚本读取）
-# ====================
-cat > "${VAR_DIR}/ups_config.json" << EOF
+# ---------- 3. 写入默认配置（不覆盖已有配置） ----------
+if [ -f "${CFG_FILE}" ]; then
+    echo "[upsmon] 已存在配置文件，保留不覆盖：${CFG_FILE}"
+else
+    cat > "${CFG_FILE}" <<EOF
 {
-    "serial_port": "${SERIAL_DEVICE}",
-    "baudrate": 2400,
-    "upsd_port": 3493,
-    "web_port": 3494,
-    "poll_interval": 2
+  "devices": [
+    {"name": "PDSD-UPS", "port": "${SERIAL_PORT}", "baud": 2400, "enabled": true}
+  ]
 }
 EOF
-log "配置已写入 ${VAR_DIR}/ups_config.json"
+    echo "[upsmon] 已写入默认配置：${CFG_FILE}"
+fi
 
-# ====================
-# 4. 杀掉可能存在的旧进程
-# ====================
-pkill -f ups_web.py 2>/dev/null || true
-sleep 1
-
-log "===== 安装完成 ====="
-log "  串口: ${SERIAL_DEVICE}"
-log "  upsd: :3493 (兼容 upsc 命令)"
-log "  Web:  :3494"
-log ""
-log "如果读不到数据，请在 SSH 手动测试串口:"
-log "  python3 -c \"import serial; s=serial.Serial('${SERIAL_DEVICE}',2400,timeout=1); s.write(b'Q1\r'); print(s.readline())\""
-
+echo "[upsmon] 安装后回调结束"
 exit 0

@@ -7,10 +7,25 @@ app.tgz 根层结构（fnOS 约定）：
     app/   → 程序文件（www/ups_web.py）
     ui/    → 桌面入口（config + images），必须与 app/ 同级
 """
-import os, tarfile, gzip, io
+import os, tarfile, gzip, io, hashlib
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(ROOT, "native-template", "upsmon-native")
+
+IGNORE_FILES = {".DS_Store", "Thumbs.db", "desktop.ini"}
+IGNORE_DIRS = {"__pycache__", ".git", ".idea", ".vscode"}
+
+
+def png_size(path):
+    """读取 PNG 宽高（不依赖 Pillow）"""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+        if head[:8] != b"\x89PNG\r\n\x1a\n":
+            return None
+        return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+    except Exception:
+        return None
 
 
 def read_version():
@@ -38,6 +53,7 @@ def make_tar_gz(dirs):
             for d in dirs:
                 src_dir = os.path.join(SRC, d)
                 for root, subdirs, files in os.walk(src_dir):
+                    subdirs[:] = [d for d in subdirs if d not in IGNORE_DIRS]
                     for name in subdirs:
                         full = os.path.join(root, name)
                         arc = os.path.relpath(full, SRC).replace('\\', '/')
@@ -46,6 +62,8 @@ def make_tar_gz(dirs):
                         info.mode = 0o755
                         tar.addfile(info)
                     for name in files:
+                        if name in IGNORE_FILES:
+                            continue
                         full = os.path.join(root, name)
                         arc = os.path.relpath(full, SRC).replace('\\', '/')
                         with open(full, 'rb') as f:
@@ -80,6 +98,22 @@ print("\n1. 生成 app.tgz ...")
 app_tgz_data = make_tar_gz(INNER_DIRS)
 print(f"   app.tgz 大小: {len(app_tgz_data)} bytes")
 
+# 1b. 计算 app.tgz 校验和并写入 manifest（官方 fnpack 也会写 checksum，安装器可能据此校验）
+APP_CHECKSUM = hashlib.md5(app_tgz_data).hexdigest()
+with open(os.path.join(SRC, "manifest"), "r", encoding="utf-8") as f:
+    manifest_lines = [l for l in f.read().splitlines()
+                      if not l.strip().lower().startswith("checksum")]
+manifest_lines.append("checksum              = %s" % APP_CHECKSUM)
+MANIFEST_DATA = ("\n".join(manifest_lines) + "\n").encode("utf-8")
+print(f"   manifest checksum: {APP_CHECKSUM}")
+
+# 1c. 图标尺寸检查（ICON.PNG 应为 64x64，ICON_256.PNG 应为 256x256）
+for rel, expect in (("ICON.PNG", 64), ("ICON_256.PNG", 256)):
+    p = os.path.join(SRC, rel)
+    sz = png_size(p) if os.path.exists(p) else None
+    if sz != (expect, expect):
+        print(f"   [warn] {rel} 尺寸为 {sz}，建议 {expect}x{expect}")
+
 # 2. 收集所有外层文件
 print("\n2. 收集外层文件 ...")
 
@@ -96,7 +130,10 @@ for entry in os.listdir(SRC):
     
     if os.path.isdir(full):
         for root, dirs, files in os.walk(full):
+            dirs[:] = [d for d in dirs if d not in IGNORE_DIRS]
             for name in files:
+                if name in IGNORE_FILES:
+                    continue
                 fp = os.path.join(root, name)
                 arc = os.path.relpath(fp, SRC).replace('\\', '/')
                 with open(fp, 'rb') as f:
@@ -110,6 +147,9 @@ for entry in os.listdir(SRC):
                 
                 outer_files.append((arc, data, mode))
     elif os.path.isfile(full):
+        if entry == "manifest":
+            outer_files.append(("manifest", MANIFEST_DATA, 0o644))
+            continue
         with open(full, 'rb') as f:
             data = f.read()
         mode = 0o644
@@ -158,6 +198,9 @@ with gzip.open(OUT, 'rb') as gz:
         # 验证 app.tgz 能被解压
         tgz_member = tar.getmember("app.tgz")
         tgz_data = tar.extractfile(tgz_member).read()
+        manifest_txt = tar.extractfile("manifest").read().decode("utf-8")
+        assert "checksum" in manifest_txt and APP_CHECKSUM in manifest_txt, "manifest 缺少 checksum!"
+        assert hashlib.md5(tgz_data).hexdigest() == APP_CHECKSUM, "app.tgz 校验和与 manifest 不一致!"
         with gzip.GzipFile(fileobj=io.BytesIO(tgz_data)) as inner_gz:
             with tarfile.open(fileobj=inner_gz, mode='r') as inner_tar:
                 inner_members = inner_tar.getnames()

@@ -29,6 +29,9 @@ import smtplib
 import urllib.request
 import http.server
 import collections
+import base64
+import hmac
+import secrets
 import email.utils
 from email.mime.text import MIMEText
 
@@ -81,6 +84,8 @@ DEFAULT_CONFIG = {
     "mqtt": {"enabled": False, "host": "", "port": 1883, "topic": "ups",
              "user": "", "password": ""},
     "prometheus": {"enabled": True},
+    "web": {"host": "0.0.0.0", "auth_enabled": True, "username": "admin", "password": ""},
+    "upsd": {"enabled": True},
 }
 
 # ==================== 配置 ====================
@@ -95,6 +100,70 @@ def deep_merge(base, override):
         else:
             out[k] = v
     return out
+
+
+# ==================== 密钥脱敏 ====================
+MASK = "********"
+SECRET_PATHS = [
+    ("notify", "telegram", "token"),
+    ("notify", "email", "password"),
+    ("mqtt", "password"),
+    ("web", "password"),
+]
+
+
+def _get_path(cfg, path):
+    cur = cfg
+    for k in path:
+        if not isinstance(cur, dict):
+            return None
+        cur = cur.get(k)
+    return cur
+
+
+def _set_path(cfg, path, value):
+    cur = cfg
+    for k in path[:-1]:
+        cur = cur.setdefault(k, {})
+    cur[path[-1]] = value
+
+
+def mask_config(cfg):
+    """返回脱敏副本：已配置的密钥统一替换为 MASK，避免 GET /api/config 泄露凭据。"""
+    out = json.loads(json.dumps(cfg))
+    for p in SECRET_PATHS:
+        if _get_path(out, p):
+            _set_path(out, p, MASK)
+    return out
+
+
+def restore_secrets(new_cfg, old_cfg):
+    """提交值仍是 MASK（访问密码留空）时沿用旧值，避免脱敏导致密钥被清空。"""
+    for p in SECRET_PATHS:
+        nv = _get_path(new_cfg, p)
+        ov = _get_path(old_cfg, p)
+        if nv == MASK or (p == ("web", "password") and not nv):
+            if ov:
+                _set_path(new_cfg, p, ov)
+    return new_cfg
+
+
+def ensure_web_password():
+    """首次启动生成随机访问密码并写入配置，避免 Web 面板裸奔。"""
+    global CFG
+    w = CFG.setdefault("web", {})
+    if not w.get("auth_enabled", True) or w.get("password"):
+        return
+    pwd = secrets.token_urlsafe(12)
+    w["password"] = pwd
+    w.setdefault("username", "admin")
+    try:
+        CFG = save_config(CFG)
+    except Exception as e:
+        print("[web] 保存访问密码失败：%s" % e)
+    print("[web] 已生成访问密码：用户名 %s / 密码 %s（可在页面「设置 → 访问认证」修改）"
+          % (w.get("username", "admin"), pwd))
+    log_event("web_auth", "已生成 Web 访问密码（详见 main.log）")
 
 
 def load_config():
@@ -270,8 +339,9 @@ def record_outage_end(dev, seconds, ended_by_comm):
 
 
 # ==================== 关闭动作 ====================
-def do_shutdown(reason, dev):
-    key = "%s|%s" % (dev, reason)
+def do_shutdown(reason, dev, policy="default"):
+    # 按“设备 + 策略类型”去重：reason 里带实时数值，若用 reason 做键会每轮重复触发
+    key = "%s|%s" % (dev, policy)
     if key in shutdown_done:
         return
     shutdown_done.add(key)
@@ -518,29 +588,47 @@ def device_loop(dev_cfg):
                            "设备 %s 市电中断，输入电压 %s V，请及时处理。"
                            % (name, d.get("input.voltage")))
 
-            # 阈值事件
+            # 阈值事件（边沿触发：只在进入/退出超限状态时告警，避免每轮刷屏）
             sc = CFG.get("shutdown", {})
             try:
                 temp = float(d.get("ups.temperature", 0))
-                if temp >= float(sc.get("on_temp_c", 55)):
-                    log_event("temp_high", "温度过高：%.1f ℃" % temp, name)
-                    notify("temp_high", "【UPS】温度过高", "设备 %s 温度 %.1f ℃。" % (name, temp))
-                    if sc.get("enabled"):
-                        do_shutdown("温度 %.1f℃ 超过阈值" % temp, name)
+                temp_limit = float(sc.get("on_temp_c", 55))
             except Exception:
-                pass
+                temp = 0.0
+                temp_limit = 55.0
+            temp_over = temp >= temp_limit
+            if temp_over and not st.get("temp_alert"):
+                st["temp_alert"] = True
+                log_event("temp_high", "温度过高：%.1f ℃" % temp, name)
+                notify("temp_high", "【UPS】温度过高", "设备 %s 温度 %.1f ℃。" % (name, temp))
+            elif not temp_over and st.get("temp_alert"):
+                st["temp_alert"] = False
+                shutdown_done.discard("%s|temp" % name)
+                log_event("temp_high", "温度恢复正常：%.1f ℃" % temp, name)
+            if temp_over and sc.get("enabled"):
+                do_shutdown("温度 %.1f℃ 超过阈值" % temp, name, "temp")
 
-            if point["load"] >= int(sc.get("on_load_percent", 95)):
+            try:
+                load_limit = int(sc.get("on_load_percent", 95))
+            except Exception:
+                load_limit = 95
+            load_over = point["load"] >= load_limit
+            if load_over and not st.get("load_alert"):
+                st["load_alert"] = True
                 log_event("load_high", "负载过高：%d%%" % point["load"], name)
                 notify("load_high", "【UPS】负载过高", "设备 %s 负载 %d%%。" % (name, point["load"]))
-                if sc.get("enabled"):
-                    do_shutdown("负载 %d%% 超过阈值" % point["load"], name)
+            elif not load_over and st.get("load_alert"):
+                st["load_alert"] = False
+                shutdown_done.discard("%s|load" % name)
+                log_event("load_high", "负载恢复正常：%d%%" % point["load"], name)
+            if load_over and sc.get("enabled"):
+                do_shutdown("负载 %d%% 超过阈值" % point["load"], name, "load")
 
             # 断电超时关机
             if sc.get("enabled") and st["mains"] is False and st["lost_at"]:
                 elapsed = time.time() - st["lost_at"]
                 if elapsed >= float(sc.get("on_battery_seconds", 300)):
-                    do_shutdown("断电已持续 %d 秒" % int(elapsed), name)
+                    do_shutdown("断电已持续 %d 秒" % int(elapsed), name, "on_battery")
 
             mqtt_publish(name, d, point)
 
@@ -738,6 +826,20 @@ button.ghost{background:#243447}
   <div class="panel">
     <h2><span>设置</span><span id="saveMsg" style="font-size:12px;color:#34d399"></span></h2>
 
+    <h3>串口设备（修改后需在应用中心重启应用生效）</h3>
+    <div class="row">
+      <label>设备名 <input type="text" id="dev_name" style="min-width:120px"></label>
+      <label>串口 <input type="text" id="dev_port" placeholder="/dev/ttyUSB0" style="min-width:160px"></label>
+      <label>波特率 <input type="number" id="dev_baud" style="min-width:90px"></label>
+    </div>
+
+    <h3>访问认证</h3>
+    <div class="row">
+      <label><input type="checkbox" id="web_auth"> 启用访问认证</label>
+      <label>用户名 <input type="text" id="web_user" style="min-width:120px"></label>
+      <label>新密码 <input type="password" id="web_pass" placeholder="留空表示不修改" style="min-width:160px"></label>
+    </div>
+
     <h3>告警推送（可多选）</h3>
     <div class="row"><label><input type="checkbox" id="n_enabled"> 启用推送</label></div>
     <div class="row"><label><input type="checkbox" id="ch_feishu"> 飞书机器人</label><input type="text" id="feishu_url" placeholder="Webhook 地址"></div>
@@ -760,7 +862,8 @@ button.ghost{background:#243447}
     </div>
 
     <h3>其他</h3>
-    <div class="row"><label>自检提醒间隔 <input type="number" id="st_days" style="min-width:80px"> 天</label></div>
+    <div class="row"><label>自检提醒间隔 <input type="number" id="st_days" style="min-width:80px"> 天</label>
+      <label><input type="checkbox" id="upsd_en"> 启用 NUT 兼容服务（端口 3493）</label></div>
     <div class="row"><label><input type="checkbox" id="mq_enabled"> MQTT 发布</label>
       <input type="text" id="mq_host" placeholder="Broker 地址"><input type="number" id="mq_port" placeholder="1883" style="min-width:90px">
       <input type="text" id="mq_topic" placeholder="主题前缀(ups)"><input type="text" id="mq_user" placeholder="用户名"><input type="password" id="mq_pass" placeholder="密码">
@@ -827,8 +930,19 @@ async function initDevs(){
   $("csv").href="/api/history.csv?dev="+encodeURIComponent(cur);
  }catch(e){}
 }
+var CFG_CACHE=null;
 function loadCfg(){
  fetch("/api/config").then(r=>r.json()).then(function(c){
+  CFG_CACHE=c;
+  var dv=(c.devices||[])[0]||{};
+  $("dev_name").value=dv.name||"PDSD-UPS";
+  $("dev_port").value=dv.port||"/dev/ttyUSB0";
+  $("dev_baud").value=dv.baud||2400;
+  var w=c.web||{};
+  $("web_auth").checked=w.auth_enabled!==false;
+  $("web_user").value=w.username||"admin";
+  $("web_pass").value=w.password||"";
+  $("upsd_en").checked=(c.upsd||{}).enabled!==false;
   $("n_enabled").checked=!!c.notify.enabled;
   $("ch_feishu").checked=!!c.notify.feishu.enabled; $("feishu_url").value=c.notify.feishu.webhook||"";
   $("ch_webhook").checked=!!c.notify.webhook.enabled; $("webhook_url").value=c.notify.webhook.url||"";
@@ -845,7 +959,13 @@ function loadCfg(){
   $("mq_user").value=c.mqtt.user||""; $("mq_pass").value=c.mqtt.password||"";
  })}
 function saveCfg(){
- var c={devices:[{name:cur,port:"/dev/ttyUSB0",baud:2400,enabled:true}],
+ var old=(CFG_CACHE&&CFG_CACHE.devices)||[];
+ var first=old[0]||{name:"PDSD-UPS",port:"/dev/ttyUSB0",baud:2400,enabled:true};
+ var dev={name:($("dev_name").value||"").trim()||first.name,
+          port:($("dev_port").value||"").trim()||first.port,
+          baud:parseInt($("dev_baud").value||first.baud||2400),
+          enabled:first.enabled!==false};
+ var c={devices:[dev].concat(old.slice(1)),
   notify:{enabled:$("n_enabled").checked,
    events:["mains_lost","mains_restored","comm_lost","comm_restored","temp_high","load_high","battery_weak","shutdown"],
    feishu:{enabled:$("ch_feishu").checked,webhook:$("feishu_url").value},
@@ -859,10 +979,16 @@ function saveCfg(){
   self_test_reminder_days:parseInt($("st_days").value||90),
   mqtt:{enabled:$("mq_enabled").checked,host:$("mq_host").value,port:parseInt($("mq_port").value||1883),
    topic:$("mq_topic").value||"ups",user:$("mq_user").value,password:$("mq_pass").value},
-  prometheus:{enabled:true}};
+  prometheus:{enabled:true},
+   web:{auth_enabled:$("web_auth").checked,username:($("web_user").value||"").trim()||"admin",
+        password:$("web_pass").value},
+   upsd:{enabled:$("upsd_en").checked}};
  fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(c)})
-  .then(r=>r.json()).then(function(){var m=$("saveMsg");m.textContent="已保存 ✓";
-   setTimeout(function(){m.textContent=""},2500)})
+  .then(r=>r.json()).then(function(j){var m=$("saveMsg");
+   if(j&&j.need_restart){m.textContent="已保存，部分配置需重启应用后生效";
+    alert("串口 / 监听地址 / upsd 等配置已修改，需在应用中心重启本应用后生效。")}
+   else{m.textContent="已保存 ✓"}
+   setTimeout(function(){m.textContent=""},4000)})
   .catch(function(){$("saveMsg").textContent="保存失败"})}
 initDevs().then(function(){loadCfg();refresh()});
 setInterval(refresh,5000);
@@ -887,7 +1013,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._send(200, "application/json; charset=utf-8",
                    json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
+    def _auth_ok(self):
+        w = CFG.get("web", {}) or {}
+        pw = w.get("password") or ""
+        if not w.get("auth_enabled", True) or not pw:
+            return True
+        hdr = self.headers.get("Authorization", "")
+        if not hdr.startswith("Basic "):
+            return False
+        try:
+            raw = base64.b64decode(hdr[6:].strip()).decode("utf-8")
+        except Exception:
+            return False
+        user, _, pwd = raw.partition(":")
+        return (hmac.compare_digest(user, w.get("username", "admin"))
+                and hmac.compare_digest(pwd, pw))
+
+    def _require_auth(self):
+        if self._auth_ok():
+            return True
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="UPS Monitor"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return False
+
     def do_GET(self):
+        if not self._require_auth():
+            return
         path = self.path.split("?")[0]
         qs = self.path.split("?", 1)[1] if "?" in self.path else ""
         dev = ""
@@ -934,7 +1087,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                        {"Content-Disposition": 'attachment; filename="ups_history.csv"'})
 
         elif path == "/api/config":
-            self._json(CFG)
+            self._json(mask_config(CFG))
 
         elif path == "/api/stats":
             self._json(self._build_stats(dev))
@@ -949,16 +1102,37 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(404, "text/plain; charset=utf-8", b"Not Found")
 
     def do_POST(self):
+        if not self._require_auth():
+            return
         if self.path.split("?")[0] != "/api/config":
             self._send(404, "text/plain", b"Not Found")
             return
+        global CFG
         try:
             n = int(self.headers.get("Content-Length", 0))
+            if n <= 0 or n > 256 * 1024:
+                raise ValueError("请求体大小非法")
             body = json.loads(self.rfile.read(n).decode("utf-8"))
-            global CFG
-            CFG = save_config(deep_merge(DEFAULT_CONFIG, body))
-            log_event("config", "设置已更新")
-            self._json(CFG)
+            if not isinstance(body, dict):
+                raise ValueError("配置必须是 JSON 对象")
+            old_cfg = json.loads(json.dumps(CFG))
+            old_devices = old_cfg.get("devices", [])
+            patch = dict(body)
+            # 页面未提交 devices 时保留现有串口配置，避免被默认值覆盖
+            if not patch.get("devices"):
+                patch["devices"] = old_devices
+            merged = restore_secrets(deep_merge(DEFAULT_CONFIG, patch), old_cfg)
+            CFG = save_config(merged)
+            new_web = CFG.get("web", {}) or {}
+            old_web = old_cfg.get("web", {}) or {}
+            need_restart = (CFG.get("devices", []) != old_devices
+                            or new_web.get("host") != old_web.get("host")
+                            or bool((CFG.get("upsd", {}) or {}).get("enabled", True))
+                               != bool((old_cfg.get("upsd", {}) or {}).get("enabled", True)))
+            log_event("config", "设置已更新" + ("（部分配置需重启应用生效）" if need_restart else ""))
+            resp = dict(mask_config(CFG))
+            resp["need_restart"] = need_restart
+            self._json(resp)
         except Exception as e:
             self._send(400, "application/json", json.dumps({"error": str(e)}).encode())
 
@@ -1013,8 +1187,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def web_server():
-    srv = http.server.ThreadingHTTPServer(("0.0.0.0", WEB_PORT), Handler)
-    print("[web] 监听 :%d" % WEB_PORT)
+    host = (CFG.get("web", {}) or {}).get("host") or "0.0.0.0"
+    srv = http.server.ThreadingHTTPServer((host, WEB_PORT), Handler)
+    print("[web] 监听 %s:%d" % (host, WEB_PORT))
     srv.serve_forever()
 
 
@@ -1033,11 +1208,14 @@ def main():
 
     log_event("start", "UPS 监控服务启动 v0.0.1")
 
+    ensure_web_password()
+
     for dc in CFG.get("devices", []):
         threading.Thread(target=device_loop, args=(dc,), daemon=True).start()
 
     time.sleep(2)
-    threading.Thread(target=upsd_server, daemon=True).start()
+    if (CFG.get("upsd", {}) or {}).get("enabled", True):
+        threading.Thread(target=upsd_server, daemon=True).start()
     threading.Thread(target=self_test_reminder_loop, daemon=True).start()
     mqtt_setup()
 

@@ -3,7 +3,7 @@
 
 PKG_NAME="upsmon-nut"
 VAR_DIR="${TRIM_PKGVAR:-/usr/local/apps/@appdata/${PKG_NAME}}"
-APP_DEST="${TRIM_APPDEST:-/usr/local/apps/@appcenter/${PKG_NAME}}"
+APP_DEST="${TRIM_APPDEST:-/usr/local/apps/@appcenter/${PKG_NAME}/target}"
 
 PID_FILE="${VAR_DIR}/ups.pid"
 LOG_FILE="${VAR_DIR}/main.log"
@@ -69,9 +69,9 @@ stop_process() {
 }
 
 case "$1" in
-start)  start_process ;;
-stop)   stop_process ;;
-status) if running || pgrep -f "${SCRIPT}" >/dev/null 2>&1; then exit 0; else exit 3; fi ;;
+start)   start_process; exit $? ;;
+stop)    stop_process; exit 0 ;;
+restart) stop_process; sleep 1; start_process; exit $? ;;
+status)  if running || pgrep -f "${SCRIPT}" >/dev/null 2>&1; then exit 0; else exit 3; fi ;;
 *) exit 1 ;;
 esac
-exit 0

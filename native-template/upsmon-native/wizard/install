@@ -4,27 +4,31 @@
         "items": [
             {
                 "type": "tips",
-                "helpText": "<strong>UPS监控(NUT原生)</strong> - 不依赖 Docker，直接在 fnOS 上安装运行。使用 apt 安装 Network UPS Tools (NUT) + Python3。"
+                "helpText": "<strong>UPS 监控（PDSD 串口直连）</strong> - 不依赖 Docker，也不依赖 NUT 驱动，直接在 fnOS 上运行，通过 USB 转串口读取 UPS 数据。"
             },
             {
                 "type": "tips",
-                "helpText": "<strong>⚠️ 重要：本应用将使用 roo 权限</strong>，因为 NUT 需要访问 USB 设备并配置系统服务。"
+                "helpText": "<strong>硬件要求：</strong>UPS 需通过 USB 转串口线（CH340 等）接到 NAS，系统会出现 <code>/dev/ttyUSB0</code>。安装前请先接好线。"
             },
             {
                 "type": "tips",
-                "helpText": "<strong>硬件要求：</strong>UPS 必须通过 USB 数据线连接到 fnOS NAS 的 USB 口。安装前请确保已连接好。"
+                "helpText": "<strong>运行权限：</strong>本应用以 root 权限运行，用于读写串口设备以及在必要时执行关机命令。"
             },
             {
                 "type": "tips",
-                "helpText": "<strong>驱动说明：</strong>默认使用 <code>blazer_usb</code> 驱动（Megatec/Blazer 协议），这是普迪斯盾 PDSD 等国产 UPS 最常用的协议。如果您的 UPS 不识别，安装后可尝试修改 <code>/etc/nut/ups.conf</code> 中的 driver 为 <code>nutdrv_qx</code> 或 <code>usbhid-ups</code>。"
+                "helpText": "<strong>依赖安装：</strong>安装时会检查并安装 <code>python3</code> 与 <code>pyserial</code>（优先用 apt，失败则用 pip）。缺少依赖不会中断安装，但服务无法读取串口，可在 <code>main.log</code> 中查看。"
             },
             {
                 "type": "tips",
-                "helpText": "<strong>⚠️ 风险提示：</strong>应用安装时会执行 <code>apt-get install nut python3</code> 安装系统包，请确保 fnOS 的 apt 源可用。"
+                "helpText": "<strong>访问认证：</strong>Web 面板默认启用访问认证，首次启动会自动生成随机密码并打印到 <code>main.log</code>（路径见应用数据目录）。用户名默认为 <code>admin</code>，可在页面「设置 → 访问认证」中修改。"
             },
             {
                 "type": "tips",
-                "helpText": "<strong>免责声明：</strong>本应用由热心用户打包，基于开源项目 NUT 构建，如遇使用问题请不要向飞牛官方反馈。"
+                "helpText": "<strong>⚠️ 风险提示：</strong>自动关机默认关闭，且默认开启「仅演练」。请先用演练模式验证流程，再决定是否真正执行关机。"
+            },
+            {
+                "type": "tips",
+                "helpText": "<strong>免责声明：</strong>本应用由个人开发者打包，与普迪斯盾及飞牛官方无关，如遇问题请勿向飞牛官方反馈。"
             }
         ]
     }

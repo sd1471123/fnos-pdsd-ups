@@ -1,10 +1,17 @@
 #!/bin/bash
-set -e
+# 卸载后回调：停止服务并清理运行时文件
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') - $1"; }
-log "UPS监控(NUT原生) 卸载开始"
-stop_script="${TRIM_APPDEST:-/var/packages/upsmon-nut/target}/cmd/main"
-if [ -x "${stop_script}" ]; then
-    "${stop_script}" stop 2>/dev/null || true
+
+log "UPS监控 卸载开始"
+
+# cmd/ 位于应用根目录，TRIM_APPDEST 指向其下的 target
+app_root="$(dirname "${TRIM_APPDEST:-/usr/local/apps/@appcenter/upsmon-nut/target}")"
+stop_script="${app_root}/cmd/main"
+if [ -f "${stop_script}" ]; then
+    bash "${stop_script}" stop 2>/dev/null || true
+else
+    log "未找到 ${stop_script}，跳过停止服务"
 fi
-log "卸载完成（保留 NUT 包以便未来使用）"
+
+log "卸载完成（历史数据保留在应用数据目录）"
 exit 0
